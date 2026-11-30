@@ -168,6 +168,17 @@ function participants(entry, users) {
   }
   return [...found.values()];
 }
+function entryForClient(entry, users, includeHistory) {
+  const visibleEntry = { ...entry, participants: participants(entry, users) };
+  if (!includeHistory) delete visibleEntry.history;
+  return visibleEntry;
+}
+function matchesClientEntry(input, stored, users, includeHistory) {
+  return isDeepStrictEqual(
+    input,
+    JSON.parse(JSON.stringify(entryForClient(stored, users, includeHistory))),
+  );
+}
 function visible(state, u) {
   if (!u)
     return {
@@ -200,14 +211,13 @@ function visible(state, u) {
         documentTemplateVersion: 2,
       },
     };
-  data.entries.forEach((e) => {
-    e.participants = participants(e, state.data.users);
-  });
+  data.entries = data.entries.map((entry) =>
+    entryForClient(entry, state.data.users, admin(u)),
+  );
   data.users = data.users.map(cleanUser);
   data.jourfixAccess = ["epc", "wvm"].filter((kind) =>
     require("./server-jourfix.cjs").allowed(u, kind),
   );
-  if (!admin(u)) data.entries.forEach((e) => delete e.history);
   return {
     revision: state.revision,
     accountId: u.id,
@@ -987,14 +997,9 @@ module.exports = async function api(req, res) {
           const original = generated.get(entry.id);
           if (!original && !entry.controlRoundPending && !entry.controlRunId)
             continue;
-          const expected = original && {
-            ...original,
-            participants: participants(original, before.users),
-          };
-          if (expected && !admin(user)) delete expected.history;
           if (
-            !expected ||
-            !isDeepStrictEqual(entry, JSON.parse(JSON.stringify(expected)))
+            !original ||
+            !matchesClientEntry(entry, original, before.users, admin(user))
           )
             throw security.error(
               "Automatische Rundgangspendenzen werden über das Kontrollblatt bearbeitet.",
@@ -1164,12 +1169,9 @@ module.exports = async function api(req, res) {
               (entry) => entry.id === old.id,
             );
             if (index < 0) continue;
-            const comparable = {
-              ...old,
-              participants: participants(old, before.users),
-            };
-            delete comparable.history;
-            if (!isDeepStrictEqual(next.entries[index], comparable))
+            if (
+              !matchesClientEntry(next.entries[index], old, before.users, false)
+            )
               throw security.error(
                 "Archivierte Einträge dürfen nur Admins bearbeiten.",
                 403,

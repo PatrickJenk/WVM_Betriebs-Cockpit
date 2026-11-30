@@ -42,6 +42,10 @@ import { createDashboard } from "./features/dashboard.js";
 import { createControlRounds } from "./features/control-rounds.js";
 import {
   controlPointCountLabel,
+  controlIntervalTitle,
+  generatedControlPrefix,
+  intervalsFor,
+  isAshTask,
   controlTemplateChoices,
   newestControlSheetFirst,
   scheduledControlTemplate,
@@ -363,15 +367,17 @@ function controlSheetView(siteId) {
       entry.status !== "Erledigt",
   );
   const scheduled = standard?.points.some((point) => point.schedule);
-  const manual = controlTemplateChoices(data.controlTemplates, siteId).filter(
-    ({ id }) =>
-      id !== standardControlTemplate ||
-      !scheduled ||
-      standard.useBase ||
-      standard.points.some(
-        (point) => point.type !== "section" && !point.schedule,
-      ),
-  );
+  const manual = standard?.intervals
+    ? []
+    : controlTemplateChoices(data.controlTemplates, siteId).filter(
+        ({ id }) =>
+          id !== standardControlTemplate ||
+          !scheduled ||
+          standard.useBase ||
+          standard.points.some(
+            (point) => point.type !== "section" && !point.schedule,
+          ),
+      );
   const choices = pending
     ? [
         {
@@ -388,10 +394,23 @@ function controlSheetView(siteId) {
   const runs = new Map(
     (data.controlRuns || []).map((run) => [run.documentId, run]),
   );
+  const intervals = intervalsFor(standard);
+  const intervalRanks = new Map(intervals.map(({ id }, index) => [id, index]));
+  const generated = intervals.map((interval, index) => ({
+    id: generatedControlPrefix + interval.id,
+    title: controlIntervalTitle(interval),
+    count: (standard?.points || []).filter(
+      (point) =>
+        point.schedule &&
+        !isAshTask(point) &&
+        intervalRanks.get(point.schedule.interval) <= index,
+    ).length,
+  }));
   return `<div class="panel-heading"><h2>Kontrollblatt</h2>${isAdministrator(user) ? '<button type="button" class="secondary" id="control-edit-template">Vorlagen bearbeiten</button>' : ""}</div>
     ${scheduled && !pending ? '<p class="form-body muted">Aktuell ist kein automatischer Kontrollrundgang fällig.</p>' : ""}
-    <div class="form-body control-open-cards">${choices.map(({ id, title, interval }) => `<button class="control-open-card secondary" type="button" data-control-template="${esc(id)}">${icon("file")}<span><strong>${esc(choices.length === 1 && title === "Kontrollblatt" ? "Neuer Kontrollrundgang" : title)}</strong><small>${esc(interval || "Kontrollblatt öffnen")}</small></span></button>`).join("")}</div>
-    ${template?.sourceId ? '<details class="form-body"><summary>Bisherige PDF-Vorlage</summary><button type="button" class="secondary" id="control-open-pdf">PDF-Vorlage öffnen</button></details>' : ""}
+    ${choices.length ? `<div class="form-body control-open-cards">${choices.map(({ id, title, interval }) => `<button class="control-open-card secondary ${id === scheduledControlTemplate ? "round-open-due" : ""}" type="button" data-control-template="${esc(id)}">${icon("file")}<span><strong>${esc(choices.length === 1 && title === "Kontrollblatt" ? "Neuer Kontrollrundgang" : title)}</strong><small>${id === scheduledControlTemplate ? "Jetzt fällig · " : ""}${esc(interval || "Kontrollblatt öffnen")}</small></span></button>`).join("")}</div>` : ""}
+    <details class="form-body" ${pending ? "" : "open"}><summary>Kontrollblätter nach Intervall</summary><div class="control-open-cards">${generated.map(({ id, title, count }) => `<button class="control-open-card secondary" type="button" ${count ? `data-control-template="${esc(id)}"` : "disabled"}>${icon("file")}<span><strong>${esc(title)}</strong><small>${count ? esc(controlPointCountLabel(count)) : "Keine Kontrollpunkte"}</small></span></button>`).join("")}</div></details>
+    ${!standard?.intervals && template?.sourceId ? '<details class="form-body"><summary>Bisherige PDF-Vorlage</summary><button type="button" class="secondary" id="control-open-pdf">PDF-Vorlage öffnen</button></details>' : ""}
     ${
       archive.length
         ? `<div class="form-body"><h3>Abgelegte Kontrollblätter</h3><div class="table-scroll"><table class="explorer-files"><thead><tr><th>Kontrollblatt</th><th>Kontrollintervall</th><th>Erstellt am</th></tr></thead><tbody>${archive

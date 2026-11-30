@@ -1,8 +1,11 @@
 const { randomUUID } = require("node:crypto");
 const {
-  controlPointIntervals: intervals,
+  intervalsFor,
+  generatedControlPrefix,
+  controlIntervalTitle,
   controlPointCountLabel,
   isRoundSection,
+  isAshTask,
   standardControlTemplate,
   scheduledControlTemplate,
 } = require("./src/services/control-sheet.js");
@@ -15,14 +18,15 @@ const day = (date) => new Date(date + "T00:00:00Z");
 const shiftDays = (date, offset) =>
   new Date(date.getTime() + offset * 86400000);
 const monday = (date) => shiftDays(date, -((date.getUTCDay() + 6) % 7));
-const rankOf = (interval) => intervals.findIndex(([key]) => key === interval);
-
-function nextMonday(date, rank, firstDue) {
-  if (rank === 0) return isoDate(shiftDays(monday(day(date)), 7));
+function nextDate(date, interval, firstDue) {
+  if (interval.unit === "days")
+    return isoDate(shiftDays(day(date), interval.every));
+  if (interval.unit === "weeks")
+    return isoDate(shiftDays(monday(day(date)), 7 * interval.every));
   const target = day(date);
   const originalDay = day(firstDue).getUTCDate();
   target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + [0, 1, 6, 12][rank]);
+  target.setUTCMonth(target.getUTCMonth() + interval.every);
   const end = new Date(target);
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
   target.setUTCDate(Math.min(originalDay, end.getUTCDate()));
@@ -30,14 +34,48 @@ function nextMonday(date, rank, firstDue) {
   return isoDate(rounded > end ? shiftDays(rounded, -7) : rounded);
 }
 
-function plan(data, template, now = new Date()) {
-  const week = isoDate(monday(day(swissDate.format(now))));
-  const points = template.points.filter((point) => point.schedule);
+function calendarDue(firstDue, last, every) {
+  const anchor = day(firstDue);
+  const latest = last && day(last);
+  const monthDistance = latest
+    ? (latest.getUTCFullYear() - anchor.getUTCFullYear()) * 12 +
+      latest.getUTCMonth() -
+      anchor.getUTCMonth()
+    : 0;
+  let offset = Math.max(0, Math.floor(monthDistance / every) * every);
+  const endMonday = () =>
+    isoDate(
+      monday(
+        new Date(
+          Date.UTC(
+            anchor.getUTCFullYear(),
+            anchor.getUTCMonth() + offset + 1,
+            0,
+          ),
+        ),
+      ),
+    );
+  let due = endMonday();
+  if (due < firstDue || (last && due <= last)) {
+    offset += every;
+    due = endMonday();
+  }
+  return due;
+}
+
+function plan(data, template, now = new Date(), selectedInterval) {
+  const intervals = intervalsFor(template);
+  const rankOf = (id) => intervals.findIndex((interval) => interval.id === id);
+  const today = swissDate.format(now);
+  const points = template.points.filter(
+    (point) => point.schedule && !isAshTask(point),
+  );
   const latest = new Map();
   for (const run of data.controlRuns || []) {
     if (
       run.siteId !== template.siteId ||
-      run.templateId !== scheduledControlTemplate
+      (run.templateId !== scheduledControlTemplate &&
+        !run.templateId?.startsWith(generatedControlPrefix))
     )
       continue;
     const date = swissDate.format(new Date(run.at));
@@ -47,46 +85,65 @@ function plan(data, template, now = new Date()) {
         latest.set(item.pointId, date);
     }
   }
-  const schedule = points.map((point) => {
-    const { firstDue, interval } = point.schedule;
-    const rank = rankOf(interval);
-    const last = latest.get(point.id);
-    const next = last ? nextMonday(last, rank, firstDue) : firstDue;
-    return { point, rank, due: next < firstDue ? firstDue : next };
-  });
-  const due = schedule.filter(({ due }) => due <= week);
-  if (!due.length) return null;
-  const longest = Math.max(...due.map(({ rank }) => rank));
-  const included = schedule.filter(
-    ({ rank, point, due }) =>
-      due <= week || (rank < longest && point.schedule.firstDue <= week),
+  const schedule = points
+    .filter((point) => rankOf(point.schedule.interval) !== -1)
+    .map((point) => {
+      const { firstDue, interval } = point.schedule;
+      const rank = rankOf(interval);
+      const last = latest.get(point.id);
+      const frequency = intervals[rank];
+      const next =
+        frequency.unit === "months" && frequency.timing === "last-monday"
+          ? calendarDue(firstDue, last, frequency.every)
+          : last
+            ? nextDate(last, frequency, firstDue)
+            : firstDue;
+      return { point, rank, due: next < firstDue ? firstDue : next };
+    });
+  const due = schedule.filter(({ due }) => due <= today);
+  const longest = selectedInterval
+    ? rankOf(selectedInterval)
+    : Math.max(...due.map(({ rank }) => rank));
+  if (longest < 0) return null;
+  const included = schedule.filter(({ rank, point, due }) =>
+    selectedInterval
+      ? rank <= longest
+      : due <= today || (rank < longest && point.schedule.firstDue <= today),
   );
   const selected = new Set(included.map(({ point }) => point.id));
   const effectivePoints = [];
   let section;
   for (const point of template.points) {
     if (isRoundSection(point)) section = point;
-    else if (selected.has(point.id)) {
+    else if (
+      selected.has(point.id) ||
+      (template.ashEnabled !== false && isAshTask(point))
+    ) {
       if (section) effectivePoints.push(section);
       section = undefined;
       effectivePoints.push({
         ...point,
         cells: [
           ...template.columns.map((_, index) => point.cells?.[index] || ""),
-          intervals[rankOf(point.schedule.interval)][1],
+          isAshTask(point)
+            ? "Bei Ascheentleerung"
+            : intervals[rankOf(point.schedule.interval)].label,
         ],
       });
     }
   }
   return {
-    title: intervals[longest][2],
-    interval: intervals[longest][1],
+    title: selectedInterval
+      ? controlIntervalTitle(intervals[longest])
+      : intervals[longest].title || controlIntervalTitle(intervals[longest]),
+    interval: intervals[longest].label,
     effectivePoints,
     due: due.map((entry) => entry.due).sort()[0],
     count: included.length,
     counts: intervals.map(
       (_, rank) => included.filter((point) => point.rank === rank).length,
     ),
+    intervalLabels: intervals.map(({ label }) => label),
   };
 }
 

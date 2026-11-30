@@ -223,6 +223,76 @@ async function run() {
   );
   assert.equal((await login("FP", "ExampleChosenPassword2026!")).status, 401);
 
+  const epcOnly = await create(
+    { ...profile, name: "EPC Testkonto", initials: "ET", leadership: false },
+    administrator,
+  );
+  assert.equal(epcOnly.status, 201);
+  const epcStartPassword = sent.text.match(/Startpasswort: (\S+)/)[1];
+  const epcPending = await login("ET", epcStartPassword);
+  const epc = (
+    await call(
+      "password",
+      "POST",
+      {
+        password: "ExampleEpcOperator2026!",
+      },
+      epcPending.value.token,
+    )
+  ).value.token;
+  assert.ok(epc);
+  const historic = store.locked(() => {
+    const latest = store.read();
+    const plant = latest.data.plants.find(
+      (item) => item.active && !item.deleted,
+    );
+    const archived = {
+      id: "archived-legacy-logbook",
+      siteId: plant.siteId,
+      plantId: plant.id,
+      status: "Erledigt",
+      title: "Historischer Eintrag",
+      description: "Archiv",
+      occurredAt: "2020-01-01T12:00:00.000Z",
+      completedAt: "2020-01-01T12:00:00.000Z",
+      createdByName: "Ehemaliger Anlagenwart",
+    };
+    latest.data.entries.push(archived);
+    latest.revision++;
+    store.persist(latest);
+    return archived;
+  });
+  const epcSnapshot = (await state(epc)).value;
+  const epcUser = epcSnapshot.data.users.find(
+    (account) => account.id === epcOnly.value.accountId,
+  );
+  assert.equal(epcUser.role, "EPC");
+  assert.equal(epcUser.userRole, true);
+  assert.equal(epcUser.leadership, false);
+  epcSnapshot.data.entries.push({
+    id: "epc-new-logbook",
+    siteId: historic.siteId,
+    plantId: historic.plantId,
+    status: "Pendenz",
+    title: "Kontrolle erfasst",
+    description: "Test durch EPC-User",
+  });
+  const epcSaved = await call("state", "PUT", epcSnapshot, epc);
+  assert.equal(epcSaved.status, 200, epcSaved.value.error);
+  const savedEntry = epcSaved.value.data.entries.find(
+    ({ id }) => id === "epc-new-logbook",
+  );
+  assert.equal(savedEntry.createdById, epcUser.id);
+  assert.equal(savedEntry.createdCompany, "EPC");
+  assert.deepEqual(
+    store.read().data.entries.find(({ id }) => id === historic.id),
+    historic,
+  );
+  const altered = (await state(epc)).value;
+  altered.data.entries.find(({ id }) => id === historic.id).description =
+    "Nachträglich verändert";
+  assert.equal((await call("state", "PUT", altered, epc)).status, 403);
+
   const testTerminal = `
     process.argv.splice(1, 0, "tools/setup-backup-admin.cjs");
     Object.defineProperty(process.stdin, "isTTY", { value: true });

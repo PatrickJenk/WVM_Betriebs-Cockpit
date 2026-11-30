@@ -207,14 +207,15 @@ module.exports = async function controlSheet(
   const route = req.url
     .split("?")[0]
     .match(
-      /^\/api\/sites\/([a-zA-Z0-9-]{1,100})\/control-(template|runs|preview|complete|form|submit|report|assign)(?:\/([a-zA-Z0-9-]{1,100}))?$/,
+      /^\/api\/sites\/([a-zA-Z0-9-]{1,100})\/control-(template|runs|preview|complete|form|form-remove|submit|report|assign)(?:\/([a-zA-Z0-9-]{1,100}))?$/,
     );
   if (!route) return false;
   const [, siteId, mode, resourceId] = route;
   const template = mode === "template";
   const complete = mode === "complete";
   const digital = mode === "submit";
-  const editingForm = mode === "form" && req.method !== "GET";
+  const editingForm =
+    (mode === "form" && req.method !== "GET") || mode === "form-remove";
   const expected = {
     template: ["PUT"],
     preview: ["GET"],
@@ -380,7 +381,7 @@ module.exports = async function controlSheet(
     const result = store.locked(() => {
       const state = store.read();
       const { u, site } = verify(state);
-      const deleting = req.method === "DELETE";
+      const deleting = req.method === "DELETE" || mode === "form-remove";
       if (deleting) round.deleteForm(state, siteId, input);
       else {
         round.saveForm(state, site, input, archiveFolder);
@@ -657,6 +658,7 @@ module.exports = async function controlSheet(
       (state.data.controlRuns ??= []).push({ ...run, documentId });
       if (run.pendingId)
         schedule.complete(schedule.pending(state.data, siteId), run, u);
+      if (source.tracked) schedule.sync(state, [site]);
       state.revision++;
       store.persist(state);
       store.audit(u, "control.run.completed", {

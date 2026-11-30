@@ -1681,7 +1681,7 @@ textarea {
   flex-direction: column;
 }
 #modal.control-round-dialog {
-  width: min(860px, calc(100% - 20px));
+  width: min(1360px, calc(100% - 20px));
   max-width: none;
   height: min(940px, 94dvh);
   max-height: 94dvh;
@@ -1706,10 +1706,10 @@ textarea {
   padding: 20px;
 }
 .round-paper {
-  max-width: 794px;
+  max-width: 1240px;
   margin: 0 auto;
   box-sizing: border-box;
-  padding: clamp(14px, 4vw, 46px);
+  padding: clamp(14px, 2.5vw, 32px);
   background: white;
   border: 1px solid var(--border);
   color: #243746;
@@ -1786,11 +1786,63 @@ textarea {
 .round-editor-toolbar {
   margin: 12px 0;
 }
-.round-interval-col {
-  width: 200px;
+.round-section-col {
+  width: 13%;
+}
+.round-central-table {
+  min-width: 850px;
+}
+.round-editor-status {
+  width: 83px;
+}
+.round-editor-value {
+  width: 16%;
+}
+.round-editor-actions {
+  width: 148px;
+}
+.round-run-table {
+  min-width: 700px;
+}
+.round-run-interval {
+  width: 130px;
+}
+.round-run-value {
+  width: 25%;
+}
+.round-run-measurement {
+  width: 18%;
+}
+.round-point-hint {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.round-run-entry :is(input, textarea) {
+  width: 100%;
+}
+.round-open-due {
+  border-color: #0074ad;
+  background: #eaf5fb;
+}
+#control-round-form [hidden],
+#control-form-editor [hidden],
+#control-form-editor:not(:has(input[name="ashEnabled"]:checked))
+  :is([data-ash-setting], [data-ash-badge]) {
+  display: none;
 }
 .round-editor-table td > select,
 .round-editor-table textarea {
+  width: 100%;
+}
+.round-editor-table textarea[data-template-point] {
+  field-sizing: content;
+  overflow-wrap: break-word;
+  min-height: 3.2em;
+}
+.round-editor-table label input:not([type="checkbox"]),
+.round-editor-table select {
+  box-sizing: border-box;
   width: 100%;
 }
 .round-template-settings,
