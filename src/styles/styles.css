@@ -1795,6 +1795,16 @@ textarea {
 .round-editor-status {
   width: 83px;
 }
+.round-point-number {
+  display: block;
+  margin-bottom: 4px;
+  color: #456276;
+  font-weight: 700;
+}
+.round-template-archive {
+  margin-top: 18px;
+  max-width: 420px;
+}
 .round-editor-value {
   width: 16%;
 }

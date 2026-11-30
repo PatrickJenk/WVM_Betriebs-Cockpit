@@ -37,10 +37,28 @@ function findForm(state, siteId, templateId = standard) {
     templateId.startsWith(generatedControlPrefix)
   ) {
     const generated = templateId !== scheduledControlTemplate;
-    const template = state.data.controlTemplates?.find(
+    const stored = state.data.controlTemplates?.find(
       (entry) =>
         entry.siteId === siteId && entry.kind === standard && !entry.id,
     );
+    const retained = stored?.columns
+      .map((label, index) =>
+        /^hinweis aus dem pflichtenheft$/i.test(label.trim()) ? -1 : index,
+      )
+      .filter((index) => index >= 0);
+    const template = stored && {
+      ...stored,
+      columns: retained.map((index) => stored.columns[index]),
+      fixedColumns: retained.map((index) => stored.fixedColumns[index]),
+      points: stored.points.map((point) =>
+        isRoundSection(point) || typeof point === "string"
+          ? point
+          : {
+              ...point,
+              cells: retained.map((index) => point.cells?.[index] || ""),
+            },
+      ),
+    };
     const pending = schedule.pending(state.data, siteId);
     const due = template && schedule.plan(state.data, template);
     const plan =
@@ -88,7 +106,7 @@ function findForm(state, siteId, templateId = standard) {
         ...(hasMeasurements ? [false] : []),
       ],
       measurementIndex: hasMeasurements ? template.columns.length + 1 : -1,
-      roundTypes: template.roundTypes,
+      roundTypes: [],
     };
   }
   const base = baseForm(state);
@@ -199,16 +217,6 @@ function forms(state, siteId, authorId, templateId = standard) {
   const [date, time] = clock.format(new Date(startedAt)).split(" ");
   return {
     base: baseForm(state),
-    starter: [
-      { type: "section", label: "Allgemein" },
-      "Sichtkontrolle der Anlage durchführen",
-      "Anzeigen und Störmeldungen prüfen",
-      { type: "section", label: "Heizzentrale" },
-      "Anlage auf sichtbare Leckagen kontrollieren",
-      "Betriebswerte prüfen",
-      { type: "section", label: "Betriebsdokumentation" },
-      "Auffälligkeiten und offene Arbeiten dokumentieren",
-    ],
     form,
     templates: [
       ...controlTemplateChoices(state.data.controlTemplates, siteId),
@@ -582,8 +590,12 @@ function validateIntervals(input) {
       labels.has(name) ||
       /[\r\n]/.test(label) ||
       !["days", "weeks", "months"].includes(unit) ||
-      !["anchored", "last-monday"].includes(timing) ||
-      (timing === "last-monday" && unit !== "months") ||
+      !["anchored", "last-monday", "weekday", "ordinal-weekday"].includes(
+        timing,
+      ) ||
+      (["last-monday", "ordinal-weekday"].includes(timing) &&
+        unit !== "months") ||
+      (timing === "weekday" && unit !== "weeks") ||
       !Number.isInteger(every) ||
       every < 1 ||
       every > 365
@@ -593,6 +605,25 @@ function validateIntervals(input) {
       );
     ids.add(id);
     labels.add(name);
+    const startDate = interval.startDate || "";
+    if (
+      startDate &&
+      (typeof startDate !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+        !Number.isFinite(schedule.day(startDate).getTime()) ||
+        schedule.isoDate(schedule.day(startDate)) !== startDate)
+    )
+      throw store.error(
+        "Ein gültiges erstes Datum für das Prüfintervall eingeben.",
+      );
+    const { weekday, ordinal } = interval;
+    if (
+      ["weekday", "ordinal-weekday"].includes(timing) &&
+      (!Number.isInteger(weekday) || weekday < 0 || weekday > 6)
+    )
+      throw store.error("Einen Wochentag für das Prüfintervall auswählen.");
+    if (timing === "ordinal-weekday" && ![-1, 1, 2, 3, 4].includes(ordinal))
+      throw store.error("Die Position des Wochentags im Monat auswählen.");
     const previousDefault = intervalsFor().find(
       (entry) => entry.id === id && entry.label === label,
     );
@@ -602,6 +633,9 @@ function validateIntervals(input) {
       unit,
       every,
       timing,
+      ...(startDate ? { startDate } : {}),
+      ...(["weekday", "ordinal-weekday"].includes(timing) ? { weekday } : {}),
+      ...(timing === "ordinal-weekday" ? { ordinal } : {}),
       ...(previousDefault ? { title: previousDefault.title } : {}),
     };
   });
