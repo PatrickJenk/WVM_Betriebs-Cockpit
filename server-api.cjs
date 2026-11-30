@@ -4,6 +4,7 @@ const fs = require("node:fs"),
 const { isDeepStrictEqual } = require("node:util");
 const security = require("./server-security.cjs");
 const collaboration = require("./server-collaboration.cjs");
+const controlSchedule = require("./server-control-schedule.cjs");
 const { isAdministrator: admin } = require("./src/auth/roles.js");
 const {
   canCorrectEntryTime,
@@ -167,6 +168,17 @@ function participants(entry, users) {
   }
   return [...found.values()];
 }
+function entryForClient(entry, users, includeHistory) {
+  const visibleEntry = { ...entry, participants: participants(entry, users) };
+  if (!includeHistory) delete visibleEntry.history;
+  return visibleEntry;
+}
+function matchesClientEntry(input, stored, users, includeHistory) {
+  return isDeepStrictEqual(
+    input,
+    JSON.parse(JSON.stringify(entryForClient(stored, users, includeHistory))),
+  );
+}
 function visible(state, u) {
   if (!u)
     return {
@@ -199,14 +211,13 @@ function visible(state, u) {
         documentTemplateVersion: 2,
       },
     };
-  data.entries.forEach((e) => {
-    e.participants = participants(e, state.data.users);
-  });
+  data.entries = data.entries.map((entry) =>
+    entryForClient(entry, state.data.users, admin(u)),
+  );
   data.users = data.users.map(cleanUser);
   data.jourfixAccess = ["epc", "wvm"].filter((kind) =>
     require("./server-jourfix.cjs").allowed(u, kind),
   );
-  if (!admin(u)) data.entries.forEach((e) => delete e.history);
   return {
     revision: state.revision,
     accountId: u.id,
@@ -265,6 +276,36 @@ function defaultStructure() {
   return structuredClone(requireStructure);
 }
 let requireStructure = { networks: [], sites: [], groups: [], sections: [] };
+function syncControlRounds(state) {
+  const now = new Date();
+  const sites = (state?.data.structure || requireStructure).sites;
+  if (!state || !controlSchedule.sync(state, sites, now)) return state;
+  return locked(() => {
+    const latest = read();
+    if (
+      controlSchedule.sync(
+        latest,
+        (latest.data.structure || requireStructure).sites,
+        now,
+      )
+    ) {
+      latest.revision++;
+      persist(latest);
+    }
+    return latest;
+  });
+}
+setInterval(() => {
+  try {
+    syncControlRounds(read());
+  } catch (error) {
+    console.error(
+      "Kontrollrundgänge konnten nicht aktualisiert werden:",
+      error.message,
+    );
+  }
+}, 60_000).unref();
+
 function validate(data) {
   if (data?.structure) validateStructure(data.structure);
   if (
@@ -637,6 +678,16 @@ module.exports = async function api(req, res) {
       user = identity(req, state);
     }
     if (
+      user &&
+      req.method === "GET" &&
+      (url === "/api/state" ||
+        url === "/api/session" ||
+        url.endsWith("/control-form"))
+    ) {
+      state = syncControlRounds(state);
+      user = identity(req, state);
+    }
+    if (
       (url === "/api/bootstrap" && req.method === "POST") ||
       (!state && url === "/api/session" && req.method === "GET")
     ) {
@@ -937,6 +988,24 @@ module.exports = async function api(req, res) {
           );
         const before = latest.data,
           next = input.data;
+        const generated = new Map(
+          before.entries
+            .filter((entry) => entry.controlRoundPending)
+            .map((entry) => [entry.id, entry]),
+        );
+        for (const entry of next.entries) {
+          const original = generated.get(entry.id);
+          if (!original && !entry.controlRoundPending && !entry.controlRunId)
+            continue;
+          if (
+            !original ||
+            !matchesClientEntry(entry, original, before.users, admin(user))
+          )
+            throw security.error(
+              "Automatische Rundgangspendenzen werden über das Kontrollblatt bearbeitet.",
+              403,
+            );
+        }
         delete next.jourfixAccess;
         const previousAccounts = new Map(before.users.map((u) => [u.id, u]));
         for (const candidate of next.users) {
@@ -1012,6 +1081,17 @@ module.exports = async function api(req, res) {
             .filter((s) => !next.structure.sites.some((n) => n.id === s.id))
             .map((s) => s.id),
         );
+        const nextEntryIds = new Set(next.entries.map((entry) => entry.id));
+        if (
+          [...generated.values()].some(
+            (entry) =>
+              !removedSites.has(entry.siteId) && !nextEntryIds.has(entry.id),
+          )
+        )
+          throw security.error(
+            "Automatische Rundgangspendenzen können nicht gelöscht werden.",
+            403,
+          );
         const removedSections = new Set(
           before.structure.sections
             .filter((s) => !next.structure.sections.some((n) => n.id === s.id))
@@ -1078,20 +1158,20 @@ module.exports = async function api(req, res) {
           "controlRoundBase",
         ])
           if (!before[field]) delete next[field];
+        next.entries = next.entries.map(
+          (entry) => generated.get(entry.id) || entry,
+        );
         if (!admin(user)) {
-          for (const old of before.entries.filter((e) =>
-            security.archived(e),
+          for (const old of before.entries.filter(
+            (e) => !e.controlRoundPending && security.archived(e),
           )) {
             const index = next.entries.findIndex(
               (entry) => entry.id === old.id,
             );
             if (index < 0) continue;
-            const comparable = {
-              ...old,
-              participants: participants(old, before.users),
-            };
-            delete comparable.history;
-            if (!isDeepStrictEqual(next.entries[index], comparable))
+            if (
+              !matchesClientEntry(next.entries[index], old, before.users, false)
+            )
               throw security.error(
                 "Archivierte Einträge dürfen nur Admins bearbeiten.",
                 403,
@@ -1250,6 +1330,7 @@ module.exports = async function api(req, res) {
         }
         for (const entry of next.entries) {
           const old = before.entries.find((e) => e.id === entry.id);
+          if (old?.controlRoundPending) continue;
           if (old && !admin(user) && security.archived(old)) continue;
           if (
             entry.activity !== old?.activity &&

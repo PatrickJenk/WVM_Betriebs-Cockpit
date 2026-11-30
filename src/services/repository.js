@@ -78,9 +78,14 @@ export const repository = {
     const result = request("POST", "/api/mentions/seen", { ids });
     mentionState.seen = result.mentionSeen || [];
   },
-  saveControlSheet(siteId, operation, payload, data) {
+  saveControlSheet(
+    siteId,
+    operation,
+    payload,
+    data,
+    method = ["template", "form"].includes(operation) ? "PUT" : "POST",
+  ) {
     checkSession();
-    const method = ["template", "form"].includes(operation) ? "PUT" : "POST";
     Object.assign(
       data,
       accept(

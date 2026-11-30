@@ -165,6 +165,8 @@ function renderRoundPdf(run, logo) {
     ];
     const roundType = run.roundType || controlKindLabel(run.kind);
     if (roundType) details.push(["Art des Kontrollrundgangs", roundType]);
+    if (typeof run.withAsh === "boolean")
+      details.push(["Ascheentleerung", run.withAsh ? "Ja" : "Nein"]);
     if (run.interval) details.push(["Kontrollintervall", run.interval]);
     for (const [label, value] of details) {
       doc.font("Helvetica").fontSize(textSize);
@@ -206,7 +208,9 @@ function renderRoundPdf(run, logo) {
       doc.font("Helvetica").fontSize(textSize);
       const values = run.startedAt
         ? [
-            item.point,
+            item.measurementDescription
+              ? item.point + "\n" + item.measurementDescription
+              : item.point,
             ...extraColumns.map((_, col) => item.cells?.[col] || ""),
             "",
             "",

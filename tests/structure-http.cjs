@@ -644,7 +644,7 @@ async function call(url, method = "GET", payload, token) {
   } = await getConfig(selectedUrl);
   assert.deepEqual(
     templates.map(({ id }) => id),
-    ["standard", weekly.templateId, yearly.templateId],
+    ["standard", weekly.templateId, yearly.templateId, "legacy-pdf"],
   );
   assert.deepEqual((await getConfig()).form, withoutType.form);
   assert.deepEqual(weeklyForm.effectivePoints, weekly.points);
@@ -876,6 +876,61 @@ async function call(url, method = "GET", payload, token) {
     revisedWeekly.points,
   );
   assert.deepEqual(await weeklyReport(), originalWeeklyPdf);
+  const { form: removable } = await getConfig(selectedUrl);
+  const deletion = {
+    templateId: weekly.templateId,
+    version: removable.version,
+  };
+  assert.equal((await call(formUrl, "DELETE", deletion, member)).status, 403);
+  assert.equal(
+    (await call(formUrl, "DELETE", { ...deletion, version: "stale" }, admin))
+      .status,
+    409,
+  );
+  assert.equal(
+    (
+      await call(
+        formUrl,
+        "DELETE",
+        { ...deletion, templateId: "standard" },
+        admin,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call(otherSiteFormUrl, "DELETE", deletion, admin)).status,
+    404,
+  );
+  const deleted = await call(
+    "/api/sites/demo-site/control-form-remove",
+    "POST",
+    deletion,
+    admin,
+  );
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.value));
+  assert.equal((await call(selectedUrl, "GET", undefined, member)).status, 404);
+  assert.deepEqual(await weeklyReport(), originalWeeklyPdf);
+  const legacy = (await getConfig(formUrl + "?templateId=legacy-pdf")).form;
+  const removedLegacy = await call(
+    "/api/sites/demo-site/control-form-remove",
+    "POST",
+    {
+      templateId: "legacy-pdf",
+      version: legacy.version,
+    },
+    admin,
+  );
+  assert.equal(removedLegacy.status, 200, JSON.stringify(removedLegacy.value));
+  assert.equal(
+    (await call(formUrl + "?templateId=legacy-pdf", "GET", undefined, member))
+      .status,
+    404,
+  );
+  assert.ok(
+    removedLegacy.value.data.documents.some(({ id }) => id === report.id),
+  );
+  state = await read();
   assert.equal(
     state.data.structure.networks.find((n) => n.id === "demo-net").name,
     "Umbenannt",
@@ -933,6 +988,418 @@ async function call(url, method = "GET", payload, token) {
   await start();
   state = await read(member);
   assert.ok(!state.data.structure.networks.some((n) => n.id === "demo-net"));
+  {
+    const schedule = require("../server-control-schedule.cjs");
+    const { intervalsFor } = require("../src/services/control-sheet.js");
+    const calendar = {
+      siteId: "calendar",
+      columns: [],
+      points: [
+        {
+          id: "week",
+          type: "point",
+          label: "Woche",
+          schedule: { interval: "weekly", firstDue: "2026-11-02" },
+        },
+        {
+          id: "month",
+          type: "point",
+          label: "Monat",
+          schedule: { interval: "monthly", firstDue: "2026-11-02" },
+        },
+      ],
+    };
+    assert.equal(
+      schedule.plan({}, calendar, new Date("2026-11-23T12:00:00Z")).interval,
+      "Wöchentlich",
+    );
+    assert.equal(
+      schedule.plan({}, calendar, new Date("2026-11-30T12:00:00Z")).interval,
+      "Monatlich",
+    );
+    const monday = schedule.monday(
+      schedule.day(schedule.swissDate.format(new Date())),
+    );
+    const nextMonday = new Date(monday.getTime() + 7 * 86400000);
+    const point = (label, interval, firstDue = monday, inputType, unit) => ({
+      type: "point",
+      label,
+      cells: [],
+      schedule: {
+        interval,
+        firstDue: schedule.isoDate(firstDue),
+        inputType,
+        unit,
+      },
+    });
+    const setup = await call(
+      otherSiteFormUrl,
+      "PUT",
+      {
+        scope: "site",
+        intervals: intervalsFor().map((interval) => ({
+          ...interval,
+          timing: "anchored",
+        })),
+        version: (await getConfig(otherSiteFormUrl)).form.version,
+        folderId: "",
+        useBase: false,
+        roundTypes: [],
+        points: [
+          { type: "section", label: "Expansion HT" },
+          point("Betriebsdruck", "weekly", monday, "number", "bar"),
+          point("Nachspeisung", "monthly"),
+          { type: "section", label: "Pumpen" },
+          point("Lagerzustand", "half-yearly"),
+          point("Reservepumpe", "yearly", nextMonday),
+        ],
+      },
+      admin,
+    );
+    assert.equal(setup.status, 200, JSON.stringify(setup.value));
+    const entry = setup.value.data.entries.find(
+      (item) => item.controlRoundPending,
+    );
+    assert.equal(entry.status, "Pendenz");
+    assert.equal(entry.dueDate, schedule.isoDate(monday));
+    assert.equal(entry.title, "Halbjährlicher Kontrollrundgang");
+    assert.deepEqual(entry.assigneeIds, []);
+    await save(await read());
+    const forged = await read(member);
+    forged.data.entries.find(({ id }) => id === entry.id).status = "Erledigt";
+    assert.equal((await call("/api/state", "PUT", forged, member)).status, 403);
+
+    const memberId = (await read(member)).accountId;
+    const assignUrl = "/api/sites/eiger/control-assign";
+    const assignment = {
+      entryId: entry.id,
+      previousAssigneeId: "",
+      assigneeId: memberId,
+    };
+    const claimed = await call(assignUrl, "POST", assignment, member);
+    assert.equal(claimed.status, 200);
+    assert.deepEqual(
+      claimed.value.data.entries.find(({ id }) => id === entry.id).assigneeIds,
+      [memberId],
+    );
+    assert.equal(
+      (await call(assignUrl, "POST", assignment, admin)).status,
+      409,
+    );
+
+    const scheduledUrl = otherSiteFormUrl + "?templateId=scheduled";
+    const { form: planned, start: scheduledStart } =
+      await getConfig(scheduledUrl);
+    const otherStart = (await getConfig(scheduledUrl)).start;
+    assert.deepEqual(
+      planned.effectivePoints.map(({ label }) => label),
+      [
+        "Expansion HT",
+        "Betriebsdruck",
+        "Nachspeisung",
+        "Pumpen",
+        "Lagerzustand",
+      ],
+    );
+    const scheduledSubmit = "/api/sites/eiger/control-submit";
+    const answers = [
+      { status: "yes", cells: ["", "1,7"] },
+      { status: "yes" },
+      { status: "no" },
+    ];
+    const payload = {
+      id: scheduledStart.id,
+      startToken: scheduledStart.startToken,
+      templateId: "scheduled",
+      version: planned.version,
+      answers,
+    };
+    assert.equal(
+      (
+        await call(
+          scheduledSubmit,
+          "POST",
+          {
+            ...payload,
+            answers: [{ status: "yes" }, ...answers.slice(1)],
+          },
+          member,
+        )
+      ).status,
+      400,
+    );
+    const done = await call(scheduledSubmit, "POST", payload, member);
+    assert.equal(done.status, 201, JSON.stringify(done.value));
+    const finished = done.value.data;
+    const completed = finished.entries.find(({ id }) => id === entry.id);
+    const completedRun = finished.controlRuns.find(
+      ({ id }) => id === scheduledStart.id,
+    );
+    assert.equal(completed.status, "Erledigt");
+    assert.equal(completed.controlRunId, completedRun.id);
+    assert.deepEqual(completedRun.items[1].cells, ["Wöchentlich", "1,7 bar"]);
+    assert.ok(
+      finished.documents.some(({ id }) => id === completedRun.documentId),
+    );
+    assert.equal(
+      (await call(scheduledUrl, "GET", undefined, member)).status,
+      404,
+    );
+    assert.equal(
+      (await call(scheduledSubmit, "POST", payload, member)).status,
+      200,
+    );
+    assert.equal(
+      (
+        await call(
+          scheduledSubmit,
+          "POST",
+          {
+            ...payload,
+            id: otherStart.id,
+            startToken: otherStart.startToken,
+          },
+          member,
+        )
+      ).status,
+      409,
+    );
+    const template = finished.controlTemplates.find(
+      (item) => item.siteId === "eiger" && item.kind === "standard",
+    );
+    const followingWeek = schedule.plan(
+      finished,
+      template,
+      new Date(nextMonday.getTime() + 12 * 3600000),
+    );
+    assert.equal(followingWeek.title, "Jährlicher Kontrollrundgang");
+    assert.equal(followingWeek.count, 4);
+    const nextWeek = new Date(nextMonday.getTime() + 12 * 3600000);
+    const copied = { data: structuredClone(finished) };
+    assert.equal(schedule.sync(copied, [{ id: "eiger" }], nextWeek), true);
+    assert.equal(schedule.sync(copied, [{ id: "eiger" }], nextWeek), false);
+    const nextEntry = schedule.pending(copied.data, "eiger");
+    assert.notEqual(nextEntry.id, entry.id);
+    assert.equal(nextEntry.dueDate, schedule.isoDate(nextMonday));
+    assert.deepEqual(nextEntry.assigneeIds, []);
+    const centralForm = (await getConfig(otherSiteFormUrl)).form;
+    const central = {
+      ...centralForm,
+      scope: "site",
+      useBase: false,
+      intervals: [
+        { id: "daily", label: "Täglich", every: 1, unit: "days" },
+        ...centralForm.intervals.filter(({ id }) => id !== "monthly"),
+        { id: "quarterly", label: "Quartalsweise", every: 3, unit: "months" },
+      ],
+    };
+    const fieldList = (form) => form.effectivePoints.map(({ label }) => label);
+    const intervalUrl = (id) => otherSiteFormUrl + "?templateId=interval-" + id;
+    assert.equal(
+      (await call(otherSiteFormUrl, "PUT", central, admin)).status,
+      400,
+    );
+    central.points = central.points.map((point) =>
+      point.schedule?.interval === "monthly"
+        ? { ...point, schedule: { ...point.schedule, interval: "daily" } }
+        : point,
+    );
+    const configured = await call(otherSiteFormUrl, "PUT", central, admin);
+    assert.equal(configured.status, 200, JSON.stringify(configured.value));
+    assert.deepEqual(fieldList((await getConfig(intervalUrl("daily"))).form), [
+      "Expansion HT",
+      "Nachspeisung",
+    ]);
+    assert.deepEqual(fieldList((await getConfig(intervalUrl("weekly"))).form), [
+      "Expansion HT",
+      "Betriebsdruck",
+      "Nachspeisung",
+    ]);
+    assert.deepEqual(fieldList((await getConfig(intervalUrl("yearly"))).form), [
+      "Expansion HT",
+      "Betriebsdruck",
+      "Nachspeisung",
+      "Pumpen",
+      "Lagerzustand",
+      "Reservepumpe",
+    ]);
+    assert.equal(
+      (await call(intervalUrl("monthly"), "GET", undefined, member)).status,
+      404,
+    );
+    const currentCentral = (await getConfig(otherSiteFormUrl)).form;
+    const changedIntervals = currentCentral.intervals.map((entry) =>
+      entry.id === "daily"
+        ? { ...entry, label: "Jeden zweiten Tag", every: 2 }
+        : entry,
+    );
+    const renamed = await call(
+      otherSiteFormUrl,
+      "PUT",
+      { ...currentCentral, scope: "site", intervals: changedIntervals },
+      admin,
+    );
+    assert.equal(renamed.status, 200);
+    const generated = await getConfig(intervalUrl("daily"));
+    assert.equal(generated.form.title, "Kontrollblatt Jeden zweiten Tag");
+    const generatedPayload = {
+      ...generated.start,
+      templateId: generated.form.id,
+      version: generated.form.version,
+      answers: [{ status: "yes" }],
+    };
+    assert.equal(
+      (await call(scheduledSubmit, "POST", generatedPayload, member)).status,
+      201,
+    );
+    const generatedReport = async () =>
+      Buffer.from(
+        await (
+          await fetch(
+            base + "/api/sites/eiger/control-report/" + generated.start.id,
+            auth,
+          )
+        ).arrayBuffer(),
+      );
+    const generatedPdf = await generatedReport();
+    const latestCentral = (await getConfig(otherSiteFormUrl)).form;
+    const [daily, weekly, ...otherIntervals] = latestCentral.intervals;
+    const edited = await call(
+      otherSiteFormUrl,
+      "PUT",
+      {
+        ...latestCentral,
+        scope: "site",
+        intervals: [weekly, daily, ...otherIntervals],
+        points: latestCentral.points.map((point) =>
+          point.label === "Expansion HT"
+            ? { ...point, label: "Expansion" }
+            : point,
+        ),
+      },
+      admin,
+    );
+    assert.equal(edited.status, 200, JSON.stringify(edited.value));
+    await stop();
+    await start();
+    assert.equal(
+      (await getConfig(intervalUrl("daily"))).form.title,
+      "Kontrollblatt Jeden zweiten Tag",
+    );
+    assert.deepEqual(fieldList((await getConfig(intervalUrl("daily"))).form), [
+      "Expansion",
+      "Betriebsdruck",
+      "Nachspeisung",
+    ]);
+    assert.deepEqual(await generatedReport(), generatedPdf);
+    assert.deepEqual(
+      (await read()).data.controlRuns.find(({ id }) => id === completedRun.id),
+      completedRun,
+    );
+    const archivedResponse = await fetch(
+      base + "/api/sites/eiger/control-report/" + completedRun.id,
+      auth,
+    );
+    assert.equal(archivedResponse.status, 200);
+    assert.match(
+      Buffer.from(await archivedResponse.arrayBuffer())
+        .subarray(0, 5)
+        .toString(),
+      /^%PDF-/,
+    );
+    const ashTemplate = (await getConfig(otherSiteFormUrl)).form;
+    const ashSetup = await call(
+      otherSiteFormUrl,
+      "PUT",
+      {
+        ...ashTemplate,
+        scope: "site",
+        ashEnabled: true,
+        points: [
+          ...ashTemplate.points.map((point) =>
+            point.label === "Betriebsdruck"
+              ? {
+                  ...point,
+                  schedule: {
+                    ...point.schedule,
+                    measurementDescription: "Am Manometer ablesen",
+                  },
+                }
+              : point,
+          ),
+          { type: "section", label: "Asche" },
+          {
+            type: "point",
+            label: "Aschecontainer wechseln",
+            cells: [],
+            schedule: { interval: "weekly", ashOnly: true },
+          },
+        ],
+      },
+      admin,
+    );
+    assert.equal(ashSetup.status, 200, JSON.stringify(ashSetup.value));
+    const ashAnswers = [
+      { status: "yes", cells: ["", "1,7"], comment: "Wert stabil" },
+      { status: "yes" },
+    ];
+    const ashRun = async (withAsh, answers) => {
+      const { form, start } = await getConfig(intervalUrl("daily"));
+      return call(
+        scheduledSubmit,
+        "POST",
+        {
+          id: start.id,
+          startToken: start.startToken,
+          templateId: form.id,
+          version: form.version,
+          ...(withAsh === undefined ? {} : { withAsh }),
+          answers,
+        },
+        member,
+      );
+    };
+    assert.equal((await ashRun(undefined, ashAnswers)).status, 400);
+    assert.equal((await ashRun(true, ashAnswers)).status, 400);
+    const noAsh = await ashRun(false, ashAnswers);
+    assert.equal(noAsh.status, 201, JSON.stringify(noAsh.value));
+    const noAshRun = noAsh.value.data.controlRuns.at(-1);
+    assert.equal(noAshRun.withAsh, false);
+    const pressureReading = noAshRun.items.find(
+      ({ point }) => point === "Betriebsdruck",
+    );
+    assert.deepEqual(pressureReading.cells, ["Wöchentlich", "1,7 bar"]);
+    assert.equal(
+      pressureReading.measurementDescription,
+      "Am Manometer ablesen",
+    );
+    assert.equal(pressureReading.comment, "Wert stabil");
+    assert.ok(!noAshRun.items.some(({ section }) => section === "Asche"));
+    const yesAsh = await ashRun(true, [...ashAnswers, { status: "yes" }]);
+    assert.equal(yesAsh.status, 201, JSON.stringify(yesAsh.value));
+    const yesAshRun = yesAsh.value.data.controlRuns.at(-1);
+    assert.equal(yesAshRun.withAsh, true);
+    assert.equal(yesAshRun.items.at(-1).point, "Aschecontainer wechseln");
+    assert.equal(yesAshRun.items.at(-1).pointId, undefined);
+    const toClear = (await getConfig(otherSiteFormUrl)).form;
+    assert.equal(
+      (
+        await call(
+          otherSiteFormUrl,
+          "PUT",
+          { ...toClear, scope: "site", points: [] },
+          admin,
+        )
+      ).status,
+      200,
+    );
+    assert.deepEqual(
+      (await getConfig(intervalUrl("daily"))).form.effectivePoints,
+      [],
+    );
+    assert.deepEqual(await generatedReport(), generatedPdf);
+    await save(await read());
+  }
   console.log(
     "Passed: structure CRUD and tab order on real SQLite/HTTP, restart persistence, member visibility/admin rights, reference validation and cascade file cleanup.",
   );

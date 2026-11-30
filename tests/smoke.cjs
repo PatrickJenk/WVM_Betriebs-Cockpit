@@ -22,8 +22,17 @@ const fs = require("node:fs"),
   const { controlSheetTab, generalDocumentationId, siteTabs } =
     await import("../src/services/structure.js");
   const { createDocuments } = await import("../src/features/documents.js");
-  const { controlTemplateChoices, newestControlSheetFirst } =
-    await import("../src/services/control-sheet.js");
+  const {
+    controlPointCountLabel,
+    controlIntervalTitle,
+    generatedControlPrefix,
+    intervalsFor,
+    isAshTask,
+    controlTemplateChoices,
+    newestControlSheetFirst,
+    scheduledControlTemplate,
+    standardControlTemplate,
+  } = await import("../src/services/control-sheet.js");
   const { createDashboard } = await import("../src/features/dashboard.js");
   const { createControlRounds } =
     await import("../src/features/control-rounds.js");
@@ -104,8 +113,15 @@ const fs = require("node:fs"),
       createDocuments,
       createDashboard,
       createControlRounds,
+      controlPointCountLabel,
+      controlIntervalTitle,
+      generatedControlPrefix,
+      intervalsFor,
+      isAshTask,
       controlTemplateChoices,
       newestControlSheetFirst,
+      scheduledControlTemplate,
+      standardControlTemplate,
       createCollaboration,
       createLeadership,
       createJourfix,
@@ -279,6 +295,46 @@ const fs = require("node:fs"),
   vm.runInContext("bindControlSheet('eiger')", context);
   card.onclick();
   assert.deepEqual(opened, ["eiger", "weekly-card"]);
+  const dueDate = "2026-11-30";
+  data.controlTemplates.push({
+    siteId: "eiger",
+    kind: standardControlTemplate,
+    useBase: false,
+    points: [
+      {
+        type: "point",
+        label: "Pumpe prüfen",
+        schedule: { interval: "weekly" },
+      },
+    ],
+  });
+  data.entries.push({
+    id: "control-pending",
+    siteId: "eiger",
+    controlRoundPending: true,
+    controlPointCount: 1,
+    title: "Wöchentlicher Kontrollrundgang",
+    status: "Pendenz",
+    description: "Fälliger Rundgang",
+    dueDate,
+  });
+  const scheduledCard = vm.runInContext("controlSheetView('eiger')", context);
+  assert.match(
+    scheduledCard,
+    /data-control-template="scheduled"[^]*?Wöchentlicher Kontrollrundgang[^]*?1 Kontrollpunkt</,
+  );
+  assert.doesNotMatch(scheduledCard, /data-control-template="standard"/);
+  vm.runInContext("entryDetail('control-pending')", context);
+  assert.match(node("#modal").innerHTML, /@alle/);
+  assert.match(node("#modal").innerHTML, /Selbst übernehmen/);
+  node("#control-start").onclick();
+  assert.deepEqual(opened, [
+    "eiger",
+    scheduledControlTemplate,
+    "control-pending",
+  ]);
+  data.entries.pop();
+  node("#modal").close();
   rounds.create = createRound;
   context.document.querySelectorAll = () => [];
   data.controlTemplates = previousTemplates;
