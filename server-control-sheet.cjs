@@ -214,11 +214,11 @@ module.exports = async function controlSheet(
   const template = mode === "template";
   const complete = mode === "complete";
   const digital = mode === "submit";
-  const editingForm = mode === "form" && req.method === "PUT";
+  const editingForm = mode === "form" && req.method !== "GET";
   const expected = {
     template: ["PUT"],
     preview: ["GET"],
-    form: ["GET", "PUT"],
+    form: ["GET", "PUT", "DELETE"],
     report: ["GET"],
   };
   if (
@@ -380,15 +380,23 @@ module.exports = async function controlSheet(
     const result = store.locked(() => {
       const state = store.read();
       const { u, site } = verify(state);
-      round.saveForm(state, site, input, archiveFolder);
-      schedule.sync(state, [site]);
+      const deleting = req.method === "DELETE";
+      if (deleting) round.deleteForm(state, siteId, input);
+      else {
+        round.saveForm(state, site, input, archiveFolder);
+        schedule.sync(state, [site]);
+      }
       state.revision++;
       store.persist(state);
-      store.audit(u, "control.template.updated", {
-        siteId,
-        scope: input.scope,
-        templateId: input.templateId,
-      });
+      store.audit(
+        u,
+        deleting ? "control.template.deleted" : "control.template.updated",
+        {
+          siteId,
+          scope: input.scope,
+          templateId: input.templateId,
+        },
+      );
       return visible(state, u);
     });
     json(res, 200, result);

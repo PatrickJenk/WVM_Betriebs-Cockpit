@@ -494,4 +494,21 @@ function readRun(site, author, form, input) {
   };
 }
 
-module.exports = { findForm, forms, saveForm, readRun };
+function deleteForm(state, siteId, input) {
+  const id = input?.templateId;
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+  )
+    throw store.error(
+      "Nur zusätzliche Kontrollblattvorlagen können gelöscht werden.",
+    );
+  const form = findForm(state, siteId, id);
+  checkVersion(form, input.version);
+  state.data.controlTemplates = state.data.controlTemplates.filter(
+    (entry) =>
+      !(entry.siteId === siteId && entry.kind === standard && entry.id === id),
+  );
+}
+
+module.exports = { findForm, forms, saveForm, readRun, deleteForm };

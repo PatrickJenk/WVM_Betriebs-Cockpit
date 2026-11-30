@@ -876,6 +876,37 @@ async function call(url, method = "GET", payload, token) {
     revisedWeekly.points,
   );
   assert.deepEqual(await weeklyReport(), originalWeeklyPdf);
+  const { form: removable } = await getConfig(selectedUrl);
+  const deletion = {
+    templateId: weekly.templateId,
+    version: removable.version,
+  };
+  assert.equal((await call(formUrl, "DELETE", deletion, member)).status, 403);
+  assert.equal(
+    (await call(formUrl, "DELETE", { ...deletion, version: "stale" }, admin))
+      .status,
+    409,
+  );
+  assert.equal(
+    (
+      await call(
+        formUrl,
+        "DELETE",
+        { ...deletion, templateId: "standard" },
+        admin,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call(otherSiteFormUrl, "DELETE", deletion, admin)).status,
+    404,
+  );
+  const deleted = await call(formUrl, "DELETE", deletion, admin);
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.value));
+  assert.equal((await call(selectedUrl, "GET", undefined, member)).status, 404);
+  assert.deepEqual(await weeklyReport(), originalWeeklyPdf);
+  state = await read();
   assert.equal(
     state.data.structure.networks.find((n) => n.id === "demo-net").name,
     "Umbenannt",

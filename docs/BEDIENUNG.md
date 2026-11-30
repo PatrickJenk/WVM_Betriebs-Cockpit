@@ -25,9 +25,13 @@ Sobald Kontrollpunkte fällig sind, erscheint am Montag im Logbuch der Heizzentr
 
 Unter **Kontrollblatt → Vorlagen bearbeiten** die **Gemeinsame Grundvorlage** wählen, um Punkte für alle Heizzentralen zu pflegen, die sie verwenden. Jeder Kontrollpunkt hat ein eigenes Textfeld. Über **Kontrollpunkt ergänzen**, die Pfeile und **Entfernen** lässt sich die Tabelle bearbeiten.
 
-In der **Hauptvorlage** kannst du die Grundvorlage verwenden und eigene Punkte ergänzen. Wenn du die gemeinsame Grundvorlage abwählst, kannst du die ganze Liste für diese Zentrale bearbeiten. Mit **Abschnittstitel ergänzen** gruppierst du die Kontrollpunkte nach Anlagenbereich. Wähle pro Punkt ein Prüfintervall sowie bei Bedarf eine erste Fälligkeit an einem Montag, einen Eingabetyp und eine Einheit. Leere Termine starten in der laufenden Woche. Bestehende Punkte starten mit der Einstellung **Manuell**. Über **Neue Vorlage** kannst du separate manuelle Blätter für Sicherheitsprüfungen und Stillstandsarbeiten anlegen.
+Öffne **Hauptvorlage – automatische Rundgänge**. Mit **+ Anlagenbereich** legst du eine Gruppe an. Über **+ Punkt hier** fügst du ihr einen Kontrollpunkt hinzu. Die Pfeile verschieben Kontrollpunkte oder ganze Anlagenbereiche. Das **Prüfintervall** wählst du in jeder Zeile aus. Unter **Startdatum und Eingabe** kannst du einen ersten Montag, einen Eingabetyp und eine Einheit festlegen. Leere Termine starten in der laufenden Woche.
 
-In der Hauptvorlage bestimmst du auch den PDF-Ablageordner. Mit **Rundgangsart abfragen** kannst du eigene Werte für die Auswahlliste hinterlegen. **Vorlage speichern** übernimmt die Einstellungen.
+Mit **Intervall anwenden** gibst du allen eigenen Punkten, die auf **Manuell** stehen, dasselbe Prüfintervall. Über **Punkte aus einer manuellen Vorlage kopieren** übernimmst du bestehende Punkte in den Entwurf der Hauptvorlage. Wähle dabei das gewünschte Intervall und prüfe die Reihenfolge vor dem Speichern.
+
+Unter **Vorlageneinstellungen** findest du den PDF-Ablageordner, die gemeinsame Grundvorlage, Rundgangsarten und Zusatzspalten. Wenn du die gemeinsame Grundvorlage abwählst, kannst du deren Punkte in der Liste der Heizzentrale bearbeiten.
+
+Über **+ Manuelle Vorlage** legst du separate Blätter für Sicherheitsprüfungen und Stillstandsarbeiten an. Um eine zusätzliche Vorlage zu löschen, wähle sie unter **Vorlage bearbeiten** aus und bestätige unten **Vorlage löschen**. Abgelegte PDFs bleiben verfügbar.
 
 ## Dokumente und Anlagen
 

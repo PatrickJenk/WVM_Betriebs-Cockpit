@@ -1760,6 +1760,58 @@ textarea {
 .round-template-options {
   margin: 16px 0 20px;
 }
+.round-template-picker,
+.round-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+.round-template-picker > label {
+  flex: 1 1 260px;
+}
+.round-editor-intro {
+  margin: 16px 0;
+  padding: 12px 16px;
+  background: #edf5fa;
+  border-radius: 6px;
+}
+.round-editor-intro h4,
+.round-editor-intro p {
+  margin: 0;
+}
+.round-editor-intro p {
+  margin-top: 4px;
+}
+.round-editor-toolbar {
+  margin: 12px 0;
+}
+.round-interval-col {
+  width: 200px;
+}
+.round-editor-table td > select,
+.round-editor-table textarea {
+  width: 100%;
+}
+.round-template-settings,
+.round-delete-confirm {
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid #cbdbe5;
+  border-radius: 6px;
+}
+.round-template-settings > summary,
+.round-editor-table details > summary {
+  cursor: pointer;
+}
+.round-editor-table details {
+  margin-top: 6px;
+}
+.round-manual-heading {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
 .round-template-options > .check-label {
   display: flex;
   align-items: center;
