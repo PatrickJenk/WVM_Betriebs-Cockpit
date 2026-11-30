@@ -933,6 +933,171 @@ async function call(url, method = "GET", payload, token) {
   await start();
   state = await read(member);
   assert.ok(!state.data.structure.networks.some((n) => n.id === "demo-net"));
+  {
+    const schedule = require("../server-control-schedule.cjs");
+    const monday = schedule.monday(
+      schedule.day(schedule.swissDate.format(new Date())),
+    );
+    const nextMonday = new Date(monday.getTime() + 7 * 86400000);
+    const point = (label, interval, firstDue = monday, inputType, unit) => ({
+      type: "point",
+      label,
+      cells: [],
+      schedule: {
+        interval,
+        firstDue: schedule.isoDate(firstDue),
+        inputType,
+        unit,
+      },
+    });
+    const setup = await call(
+      otherSiteFormUrl,
+      "PUT",
+      {
+        scope: "site",
+        version: (await getConfig(otherSiteFormUrl)).form.version,
+        folderId: "",
+        useBase: false,
+        roundTypes: [],
+        points: [
+          { type: "section", label: "Expansion HT" },
+          point("Betriebsdruck", "weekly", monday, "number", "bar"),
+          point("Nachspeisung", "monthly"),
+          { type: "section", label: "Pumpen" },
+          point("Lagerzustand", "half-yearly"),
+          point("Reservepumpe", "yearly", nextMonday),
+        ],
+      },
+      admin,
+    );
+    assert.equal(setup.status, 200, JSON.stringify(setup.value));
+    const entry = setup.value.data.entries.find(
+      (item) => item.controlRoundPending,
+    );
+    assert.equal(entry.status, "Pendenz");
+    assert.equal(entry.dueDate, schedule.isoDate(monday));
+    assert.equal(entry.title, "Halbjährlicher Kontrollrundgang");
+    assert.deepEqual(entry.assigneeIds, []);
+    await save(await read());
+    const forged = await read(member);
+    forged.data.entries.find(({ id }) => id === entry.id).status = "Erledigt";
+    assert.equal((await call("/api/state", "PUT", forged, member)).status, 403);
+
+    const memberId = (await read(member)).accountId;
+    const assignUrl = "/api/sites/eiger/control-assign";
+    const assignment = {
+      entryId: entry.id,
+      previousAssigneeId: "",
+      assigneeId: memberId,
+    };
+    const claimed = await call(assignUrl, "POST", assignment, member);
+    assert.equal(claimed.status, 200);
+    assert.deepEqual(
+      claimed.value.data.entries.find(({ id }) => id === entry.id).assigneeIds,
+      [memberId],
+    );
+    assert.equal(
+      (await call(assignUrl, "POST", assignment, admin)).status,
+      409,
+    );
+
+    const scheduledUrl = otherSiteFormUrl + "?templateId=scheduled";
+    const { form: planned, start: scheduledStart } =
+      await getConfig(scheduledUrl);
+    const otherStart = (await getConfig(scheduledUrl)).start;
+    assert.deepEqual(
+      planned.effectivePoints.map(({ label }) => label),
+      [
+        "Expansion HT",
+        "Betriebsdruck",
+        "Nachspeisung",
+        "Pumpen",
+        "Lagerzustand",
+      ],
+    );
+    const scheduledSubmit = "/api/sites/eiger/control-submit";
+    const answers = [
+      { status: "yes", cells: ["", "1,7"] },
+      { status: "yes" },
+      { status: "no" },
+    ];
+    const payload = {
+      id: scheduledStart.id,
+      startToken: scheduledStart.startToken,
+      templateId: "scheduled",
+      version: planned.version,
+      answers,
+    };
+    assert.equal(
+      (
+        await call(
+          scheduledSubmit,
+          "POST",
+          {
+            ...payload,
+            answers: [{ status: "yes" }, ...answers.slice(1)],
+          },
+          member,
+        )
+      ).status,
+      400,
+    );
+    const done = await call(scheduledSubmit, "POST", payload, member);
+    assert.equal(done.status, 201, JSON.stringify(done.value));
+    const finished = done.value.data;
+    const completed = finished.entries.find(({ id }) => id === entry.id);
+    const completedRun = finished.controlRuns.find(
+      ({ id }) => id === scheduledStart.id,
+    );
+    assert.equal(completed.status, "Erledigt");
+    assert.equal(completed.controlRunId, completedRun.id);
+    assert.deepEqual(completedRun.items[1].cells, ["Wöchentlich", "1,7 bar"]);
+    assert.ok(
+      finished.documents.some(({ id }) => id === completedRun.documentId),
+    );
+    assert.equal(
+      (await call(scheduledUrl, "GET", undefined, member)).status,
+      404,
+    );
+    assert.equal(
+      (await call(scheduledSubmit, "POST", payload, member)).status,
+      200,
+    );
+    assert.equal(
+      (
+        await call(
+          scheduledSubmit,
+          "POST",
+          {
+            ...payload,
+            id: otherStart.id,
+            startToken: otherStart.startToken,
+          },
+          member,
+        )
+      ).status,
+      409,
+    );
+    const template = finished.controlTemplates.find(
+      (item) => item.siteId === "eiger" && item.kind === "standard",
+    );
+    const followingWeek = schedule.plan(
+      finished,
+      template,
+      new Date(nextMonday.getTime() + 12 * 3600000),
+    );
+    assert.equal(followingWeek.title, "Jährlicher Kontrollrundgang");
+    assert.equal(followingWeek.count, 4);
+    const nextWeek = new Date(nextMonday.getTime() + 12 * 3600000);
+    const copied = { data: structuredClone(finished) };
+    assert.equal(schedule.sync(copied, [{ id: "eiger" }], nextWeek), true);
+    assert.equal(schedule.sync(copied, [{ id: "eiger" }], nextWeek), false);
+    const nextEntry = schedule.pending(copied.data, "eiger");
+    assert.notEqual(nextEntry.id, entry.id);
+    assert.equal(nextEntry.dueDate, schedule.isoDate(nextMonday));
+    assert.deepEqual(nextEntry.assigneeIds, []);
+    await save(await read());
+  }
   console.log(
     "Passed: structure CRUD and tab order on real SQLite/HTTP, restart persistence, member visibility/admin rights, reference validation and cascade file cleanup.",
   );

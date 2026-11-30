@@ -4,6 +4,7 @@ const PDFDocument = require("pdfkit");
 const store = require("./server-security.cjs");
 const scan = require("./server-scanner.cjs");
 const round = require("./server-control-round.cjs");
+const schedule = require("./server-control-schedule.cjs");
 const renderRoundPdf = require("./server-control-round-pdf.cjs");
 const { readLogo } = require("./server-control-logo.cjs");
 const { isAdministrator } = require("./src/auth/roles.js");
@@ -206,7 +207,7 @@ module.exports = async function controlSheet(
   const route = req.url
     .split("?")[0]
     .match(
-      /^\/api\/sites\/([a-zA-Z0-9-]{1,100})\/control-(template|runs|preview|complete|form|submit|report)(?:\/([a-zA-Z0-9-]{1,100}))?$/,
+      /^\/api\/sites\/([a-zA-Z0-9-]{1,100})\/control-(template|runs|preview|complete|form|submit|report|assign)(?:\/([a-zA-Z0-9-]{1,100}))?$/,
     );
   if (!route) return false;
   const [, siteId, mode, resourceId] = route;
@@ -335,11 +336,52 @@ module.exports = async function controlSheet(
       throw store.error("Anmeldung wurde geändert.", 409);
     return current;
   };
+  if (mode === "assign") {
+    const result = store.locked(() => {
+      const state = store.read();
+      const { u } = verify(state);
+      const entry = schedule.pending(state.data, siteId);
+      if (!entry || entry.id !== input?.entryId)
+        throw store.error("Diese Rundgangspendenz ist nicht mehr offen.", 409);
+      const current = entry.assigneeIds[0] || "";
+      if (current !== input.previousAssigneeId)
+        throw store.error(
+          "Die Zuständigkeit wurde geändert. Bitte das Logbuch aktualisieren.",
+          409,
+        );
+      const assignee = input.assigneeId;
+      if (
+        assignee !== "" &&
+        !state.data.users.some(
+          (account) => account.id === assignee && account.active !== false,
+        )
+      )
+        throw store.error("Eine aktive Person auswählen.");
+      const at = new Date().toISOString();
+      entry.assigneeIds = assignee ? [assignee] : [];
+      entry.updatedAt = at;
+      entry.updatedBy = u.initials;
+      entry.updatedById = u.id;
+      entry.updatedByName = u.name;
+      entry.updatedCompany = u.company;
+      state.revision++;
+      store.persist(state);
+      store.audit(u, "control.pending.assigned", {
+        siteId,
+        entryId: entry.id,
+        assignee,
+      });
+      return visible(state, u);
+    });
+    json(res, 200, result);
+    return true;
+  }
   if (editingForm) {
     const result = store.locked(() => {
       const state = store.read();
       const { u, site } = verify(state);
       round.saveForm(state, site, input, archiveFolder);
+      schedule.sync(state, [site]);
       state.revision++;
       store.persist(state);
       store.audit(u, "control.template.updated", {
@@ -443,10 +485,15 @@ module.exports = async function controlSheet(
     json(res, 200, visible(initial, u));
     return true;
   }
-  const selectTemplate = (state) =>
-    digital
-      ? round.findForm(state, siteId, input.templateId)
-      : findTemplate(state);
+  const selectTemplate = (state) => {
+    if (!digital) return findTemplate(state);
+    if (
+      input.templateId === "scheduled" &&
+      !schedule.pending(state.data, siteId)
+    )
+      return null;
+    return round.findForm(state, siteId, input.templateId);
+  };
   const source = selectTemplate(initial);
   if (
     !source ||
@@ -600,6 +647,8 @@ module.exports = async function controlSheet(
         uploadedByRole: u.role,
       });
       (state.data.controlRuns ??= []).push({ ...run, documentId });
+      if (run.pendingId)
+        schedule.complete(schedule.pending(state.data, siteId), run, u);
       state.revision++;
       store.persist(state);
       store.audit(u, "control.run.completed", {

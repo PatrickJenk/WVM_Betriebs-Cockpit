@@ -4,6 +4,7 @@ const fs = require("node:fs"),
 const { isDeepStrictEqual } = require("node:util");
 const security = require("./server-security.cjs");
 const collaboration = require("./server-collaboration.cjs");
+const controlSchedule = require("./server-control-schedule.cjs");
 const { isAdministrator: admin } = require("./src/auth/roles.js");
 const {
   canCorrectEntryTime,
@@ -265,6 +266,36 @@ function defaultStructure() {
   return structuredClone(requireStructure);
 }
 let requireStructure = { networks: [], sites: [], groups: [], sections: [] };
+function syncControlRounds(state) {
+  const now = new Date();
+  const sites = (state?.data.structure || requireStructure).sites;
+  if (!state || !controlSchedule.sync(state, sites, now)) return state;
+  return locked(() => {
+    const latest = read();
+    if (
+      controlSchedule.sync(
+        latest,
+        (latest.data.structure || requireStructure).sites,
+        now,
+      )
+    ) {
+      latest.revision++;
+      persist(latest);
+    }
+    return latest;
+  });
+}
+setInterval(() => {
+  try {
+    syncControlRounds(read());
+  } catch (error) {
+    console.error(
+      "Kontrollrundgänge konnten nicht aktualisiert werden:",
+      error.message,
+    );
+  }
+}, 60_000).unref();
+
 function validate(data) {
   if (data?.structure) validateStructure(data.structure);
   if (
@@ -637,6 +668,16 @@ module.exports = async function api(req, res) {
       user = identity(req, state);
     }
     if (
+      user &&
+      req.method === "GET" &&
+      (url === "/api/state" ||
+        url === "/api/session" ||
+        url.endsWith("/control-form"))
+    ) {
+      state = syncControlRounds(state);
+      user = identity(req, state);
+    }
+    if (
       (url === "/api/bootstrap" && req.method === "POST") ||
       (!state && url === "/api/session" && req.method === "GET")
     ) {
@@ -937,6 +978,29 @@ module.exports = async function api(req, res) {
           );
         const before = latest.data,
           next = input.data;
+        const generated = new Map(
+          before.entries
+            .filter((entry) => entry.controlRoundPending)
+            .map((entry) => [entry.id, entry]),
+        );
+        for (const entry of next.entries) {
+          const original = generated.get(entry.id);
+          if (!original && !entry.controlRoundPending && !entry.controlRunId)
+            continue;
+          const expected = original && {
+            ...original,
+            participants: participants(original, before.users),
+          };
+          if (expected && !admin(user)) delete expected.history;
+          if (
+            !expected ||
+            !isDeepStrictEqual(entry, JSON.parse(JSON.stringify(expected)))
+          )
+            throw security.error(
+              "Automatische Rundgangspendenzen werden über das Kontrollblatt bearbeitet.",
+              403,
+            );
+        }
         delete next.jourfixAccess;
         const previousAccounts = new Map(before.users.map((u) => [u.id, u]));
         for (const candidate of next.users) {
@@ -1012,6 +1076,17 @@ module.exports = async function api(req, res) {
             .filter((s) => !next.structure.sites.some((n) => n.id === s.id))
             .map((s) => s.id),
         );
+        const nextEntryIds = new Set(next.entries.map((entry) => entry.id));
+        if (
+          [...generated.values()].some(
+            (entry) =>
+              !removedSites.has(entry.siteId) && !nextEntryIds.has(entry.id),
+          )
+        )
+          throw security.error(
+            "Automatische Rundgangspendenzen können nicht gelöscht werden.",
+            403,
+          );
         const removedSections = new Set(
           before.structure.sections
             .filter((s) => !next.structure.sections.some((n) => n.id === s.id))
@@ -1078,9 +1153,12 @@ module.exports = async function api(req, res) {
           "controlRoundBase",
         ])
           if (!before[field]) delete next[field];
+        next.entries = next.entries.map(
+          (entry) => generated.get(entry.id) || entry,
+        );
         if (!admin(user)) {
-          for (const old of before.entries.filter((e) =>
-            security.archived(e),
+          for (const old of before.entries.filter(
+            (e) => !e.controlRoundPending && security.archived(e),
           )) {
             const index = next.entries.findIndex(
               (entry) => entry.id === old.id,
@@ -1250,6 +1328,7 @@ module.exports = async function api(req, res) {
         }
         for (const entry of next.entries) {
           const old = before.entries.find((e) => e.id === entry.id);
+          if (old?.controlRoundPending) continue;
           if (old && !admin(user) && security.archived(old)) continue;
           if (
             entry.activity !== old?.activity &&

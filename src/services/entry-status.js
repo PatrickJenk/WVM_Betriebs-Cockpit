@@ -14,6 +14,7 @@ export function isOverdue(entry, now = new Date()) {
 import { isAdministrator } from "../auth/roles.js";
 
 export const roundActivities = [
+  "Kontrollrundgang",
   "Kontrollrundgang mit Ascheleerung",
   "Kontrollrundgang ohne Ascheleerung",
   "Störung",

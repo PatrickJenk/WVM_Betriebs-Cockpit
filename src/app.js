@@ -41,8 +41,11 @@ import { createDocuments } from "./features/documents.js";
 import { createDashboard } from "./features/dashboard.js";
 import { createControlRounds } from "./features/control-rounds.js";
 import {
+  controlPointCountLabel,
   controlTemplateChoices,
   newestControlSheetFirst,
+  scheduledControlTemplate,
+  standardControlTemplate,
 } from "./services/control-sheet.js";
 let data;
 try {
@@ -347,7 +350,38 @@ function controlTemplate(siteId) {
 }
 function controlSheetView(siteId) {
   const template = controlTemplate(siteId);
-  const choices = controlTemplateChoices(data.controlTemplates, siteId);
+  const standard = data.controlTemplates?.find(
+    (entry) =>
+      entry.siteId === siteId &&
+      entry.kind === standardControlTemplate &&
+      !entry.id,
+  );
+  const pending = data.entries.find(
+    (entry) =>
+      entry.siteId === siteId &&
+      entry.controlRoundPending &&
+      entry.status !== "Erledigt",
+  );
+  const scheduled = standard?.points.some((point) => point.schedule);
+  const manual = controlTemplateChoices(data.controlTemplates, siteId).filter(
+    ({ id }) =>
+      id !== standardControlTemplate ||
+      !scheduled ||
+      standard.useBase ||
+      standard.points.some(
+        (point) => point.type !== "section" && !point.schedule,
+      ),
+  );
+  const choices = pending
+    ? [
+        {
+          id: scheduledControlTemplate,
+          title: pending.title,
+          interval: controlPointCountLabel(pending.controlPointCount),
+        },
+        ...manual,
+      ]
+    : manual;
   const archive = data.documents
     .filter((doc) => doc.siteId === siteId && doc.controlRun)
     .sort(newestControlSheetFirst);
@@ -355,6 +389,7 @@ function controlSheetView(siteId) {
     (data.controlRuns || []).map((run) => [run.documentId, run]),
   );
   return `<div class="panel-heading"><h2>Kontrollblatt</h2>${isAdministrator(user) ? '<button type="button" class="secondary" id="control-edit-template">Vorlagen bearbeiten</button>' : ""}</div>
+    ${scheduled && !pending ? '<p class="form-body muted">Aktuell ist kein automatischer Kontrollrundgang fällig.</p>' : ""}
     <div class="form-body control-open-cards">${choices.map(({ id, title, interval }) => `<button class="control-open-card secondary" type="button" data-control-template="${esc(id)}">${icon("file")}<span><strong>${esc(choices.length === 1 && title === "Kontrollblatt" ? "Neuer Kontrollrundgang" : title)}</strong><small>${esc(interval || "Kontrollblatt öffnen")}</small></span></button>`).join("")}</div>
     ${template?.sourceId ? '<details class="form-body"><summary>Bisherige PDF-Vorlage</summary><button type="button" class="secondary" id="control-open-pdf">PDF-Vorlage öffnen</button></details>' : ""}
     ${
@@ -699,6 +734,19 @@ const { documentsView, bindDocs, generalView, bindGeneral, download } =
 const { logView, bindFilters, entryForm, entryDetail } = createLogbook({
   ...context,
   download,
+  openControlRound: (entry) =>
+    controlRounds.create(entry.siteId, scheduledControlTemplate, entry.id),
+  assignControlRound: (entry, assigneeId) =>
+    repository.saveControlSheet(
+      entry.siteId,
+      "assign",
+      {
+        entryId: entry.id,
+        previousAssigneeId: entry.assigneeIds?.[0] || "",
+        assigneeId,
+      },
+      data,
+    ),
 });
 const dashboard = createDashboard(context);
 const controlRounds = createControlRounds({ ...context, repository });

@@ -1,6 +1,10 @@
 import {
   controlChoices,
   controlDateLabel,
+  controlPointCountLabel,
+  controlPointIntervals,
+  maxControlRoundRows,
+  scheduledControlTemplate,
   isRoundSection,
   roundPointLabel,
   standardControlTemplate,
@@ -68,10 +72,12 @@ export function createControlRounds({
     );
   }
 
-  function create(siteId, templateId) {
+  function create(siteId, templateId, pendingId) {
     let definition, start;
     try {
       ({ form: definition, start } = configuration(siteId, templateId));
+      if (pendingId && definition?.pendingId !== pendingId)
+        throw Error("Diese Rundgangspendenz ist nicht mehr offen.");
       if (!definition || !start)
         throw Error(
           "Der Server muss für diese Kontrollblatt-Version neu gestartet werden.",
@@ -80,6 +86,11 @@ export function createControlRounds({
       toast(error.message);
       return;
     }
+    if (!definition.effectivePoints.some((point) => !isRoundSection(point))) {
+      toast("Diese Vorlage enthält keine manuell auslösbaren Kontrollpunkte.");
+      return;
+    }
+    const scheduled = definition.id === scheduledControlTemplate;
     const key =
       !definition.id || definition.id === standardControlTemplate
         ? siteId
@@ -89,11 +100,14 @@ export function createControlRounds({
     const columns = definition.columns || [];
     const fixedColumns = definition.fixedColumns || [];
     let draft = previous?.userId === user.id ? previous : undefined;
+    if (scheduled && draft?.pendingId !== definition.pendingId)
+      draft = undefined;
     const changed = draft && draft.version !== definition.version;
     if (!draft || changed) {
       const oldRows = draft?.rows || [];
       draft = {
         userId: user.id,
+        pendingId: definition.pendingId,
         stamp: draft?.stamp || start,
         version: definition.version,
         roundType: definition.roundTypes.includes(draft?.roundType)
@@ -104,12 +118,15 @@ export function createControlRounds({
         columns,
         rows: definition.effectivePoints
           .filter((point) => !isRoundSection(point))
-          .map(roundPointLabel)
           .map((point, index) => {
-            const old = oldRows[index];
-            const samePoint = old?.point === point;
+            const label = roundPointLabel(point);
+            const old = scheduled
+              ? oldRows.find((row) => row.id === point.id)
+              : oldRows[index];
+            const samePoint = old?.point === label;
             return {
-              point,
+              id: point.id,
+              point: label,
               status: samePoint ? old.status : "",
               comment: samePoint ? old.comment : "",
               cells: columns.map((label) =>
@@ -128,11 +145,14 @@ export function createControlRounds({
         const index = answerIndex++;
         const row = draft.rows[index];
         return `<tr><th scope="row">${esc(row.point)}</th>${columns
-          .map((label, col) =>
-            fixedColumns[col]
-              ? `<td>${esc(point.cells?.[col] || "")}</td>`
-              : `<td><input name="cell-${index}-${col}" aria-label="${esc(label + " – " + row.point)}" maxlength="150" value="${esc(row.cells[col])}"></td>`,
-          )
+          .map((label, col) => {
+            if (fixedColumns[col])
+              return `<td>${esc(point.cells?.[col] || "")}</td>`;
+            const measurement = col === definition.measurementIndex;
+            if (measurement && !point.schedule.inputType) return "<td></td>";
+            const unit = measurement ? point.schedule.unit : "";
+            return `<td><input name="cell-${index}-${col}" aria-label="${esc([label, row.point, unit].filter(Boolean).join(" – "))}" ${measurement ? "required" : ""} ${unit || (measurement && point.schedule.inputType === "number") ? 'inputmode="decimal"' : ""} maxlength="150" value="${esc(row.cells[col])}">${unit ? `<small>${esc(unit)}</small>` : ""}</td>`;
+          })
           .join("")}${choices(
           (value, label) =>
             `<label class="round-choice-label"><input type="radio" name="status-${index}" value="${value}" aria-label="${esc(row.point + " – " + label)}" required ${row.status === value ? "checked" : ""}>${mark}</label>`,
@@ -154,6 +174,18 @@ export function createControlRounds({
         ${definition.interval ? `<dl class="round-facts"><dt>Kontrollintervall</dt><dd>${esc(definition.interval)}</dd></dl>` : ""}
         ${type}
       </div>
+      ${
+        scheduled
+          ? `<p><strong>${esc(controlPointCountLabel(definition.count))}</strong> · Logbuchpendenz fällig seit ${esc(controlDateLabel(definition.due))}<br>${controlPointIntervals
+              .map(([, name], index) =>
+                definition.counts[index]
+                  ? esc(`${name} ${definition.counts[index]}`)
+                  : "",
+              )
+              .filter(Boolean)
+              .join(" · ")}</p>`
+          : ""
+      }
       ${definition.example ? '<p class="muted">Kontrollpunkte aus der gemeinsamen Grundvorlage.</p>' : ""}
       ${table(rows, false, columns)}
       <label class="round-general">Allgemeine Bemerkungen<textarea name="remarks" rows="4" maxlength="3000">${esc(draft.remarks)}</textarea></label>`,
@@ -294,7 +326,9 @@ export function createControlRounds({
             ]
           ).map((entry) => [
             entry.id === standardControlTemplate ? "site" : entry.id,
-            templateLabel(entry),
+            entry.id === standardControlTemplate
+              ? `Hauptvorlage · ${templateLabel(entry)}`
+              : templateLabel(entry),
           ]),
           ["base", "Gemeinsame Grundvorlage"],
           ["new", "+ Neue Vorlage"],
@@ -311,7 +345,24 @@ export function createControlRounds({
           input.closest("tr").querySelectorAll("[data-template-cell]"),
           (cell) => cell.value,
         );
-        return { type: "point", label: input.value, cells };
+        const row = input.closest("tr");
+        const interval = row.querySelector("[data-point-interval]")?.value;
+        return {
+          type: "point",
+          label: input.value,
+          cells,
+          ...(interval
+            ? {
+                id: input.dataset.pointId,
+                schedule: {
+                  interval,
+                  firstDue: row.querySelector("[data-point-first-due]").value,
+                  inputType: row.querySelector("[data-point-input-type]").value,
+                  unit: row.querySelector("[data-point-unit]").value,
+                },
+              }
+            : {}),
+        };
       });
     const columnValues = () =>
       Array.from(
@@ -350,6 +401,24 @@ export function createControlRounds({
         .map((point, index) => {
           const section = isRoundSection(point);
           const label = section ? "Abschnittstitel" : "Kontrollpunkt";
+          const scheduling =
+            scope === "site" && !section
+              ? `<div class="round-point-actions"><label>Prüfintervall<select data-point-interval>
+              ${options([["", "Manuell"], ...controlPointIntervals.map(([key, name]) => [key, name])], point.schedule?.interval || "")}
+              </select></label></div>
+              <div data-point-schedule ${point.schedule ? "" : "hidden"}>
+                <label>Erste Fälligkeit (Montag)<input type="date" data-point-first-due value="${esc(point.schedule?.firstDue || "")}"></label>
+                <label>Eingabe<select data-point-input-type>${options(
+                  [
+                    ["", "Ja / Nein"],
+                    ["number", "Ja / Nein mit Messwert"],
+                    ["text", "Ja / Nein mit Text"],
+                  ],
+                  point.schedule?.inputType || "",
+                )}</select></label>
+                <label data-point-unit-label ${point.schedule?.inputType === "number" ? "" : "hidden"}>Einheit<input data-point-unit maxlength="30" value="${esc(point.schedule?.unit || "")}"></label>
+              </div>`
+              : "";
           const extraCells = section
             ? ""
             : columns
@@ -358,7 +427,7 @@ export function createControlRounds({
                     `<td><input ${fixed[col] ? 'type="text"' : 'type="hidden"'} data-template-cell aria-label="${esc((column || "Zusatzspalte") + " – Kontrollpunkt " + (index + 1))}" maxlength="150" value="${esc(point.cells?.[col] || "")}"></td>`,
                 )
                 .join("");
-          return `<tr class="${section ? "round-section" : ""}"><td ${section ? `colspan="${span}"` : ""}><textarea data-template-point="${section ? "section" : "check"}" aria-label="${label} ${index + 1}" placeholder="${label}" rows="${section ? 1 : 2}" maxlength="240" required>${esc(roundPointLabel(point))}</textarea></td>
+          return `<tr class="${section ? "round-section" : ""}"><td ${section ? `colspan="${span}"` : ""}><textarea data-template-point="${section ? "section" : "check"}" data-point-id="${esc(point.id || "")}" aria-label="${label} ${index + 1}" placeholder="${label}" rows="${section ? 1 : 2}" maxlength="240" required>${esc(roundPointLabel(point))}</textarea>${scheduling}</td>
         ${extraCells}${section ? "" : choices(() => mark)}<td><div class="round-point-actions">
         <button type="button" class="secondary" data-point-action="up" data-index="${index}" aria-label="Kontrollpunkt nach oben" ${index === 0 ? "disabled" : ""}>↑</button>
         <button type="button" class="secondary" data-point-action="down" data-index="${index}" aria-label="Kontrollpunkt nach unten" ${index === points.length - 1 ? "disabled" : ""}>↓</button>
@@ -371,7 +440,8 @@ export function createControlRounds({
         columns,
       );
       for (const button of fields.querySelectorAll("[data-point-action^=add]"))
-        button.disabled = points.length >= 50;
+        button.disabled =
+          points.length >= (scope === "site" ? maxControlRoundRows : 50);
     }
 
     function renderColumns(columns, fixed) {
@@ -403,7 +473,7 @@ export function createControlRounds({
         scope !== "base"
           ? `<div class="round-template-options">
         <label>Titel des Kontrollblatts<input name="title" maxlength="100" ${scope !== "site" ? "required" : ""} value="${esc(current.title || "")}"></label>
-        <label>Kontrollintervall<input name="interval" list="control-intervals" maxlength="100" ${scope !== "site" ? "required" : ""} value="${esc(current.interval || "")}"></label>
+        <label>Kontrollintervall der manuellen Vorlage<input name="interval" list="control-intervals" maxlength="100" ${scope !== "site" ? "required" : ""} value="${esc(current.interval || "")}"></label>
         <datalist id="control-intervals"><option value="Wöchentlich"><option value="Monatlich"><option value="Vierteljährlich"><option value="Halbjährlich"><option value="Jährlich"><option value="Nach Bedarf"></datalist>
         <label>Ablageordner für PDFs<select name="folderId">${options(folderOptions, current.folderId)}</select></label>
         <label class="check-label"><input type="checkbox" name="useBase" ${current.useBase ? "checked" : ""}> Gemeinsame Grundvorlage verwenden</label>
@@ -413,6 +483,7 @@ export function createControlRounds({
           : '<p class="muted">Diese Punkte gelten für alle Heizzentralen, die die Grundvorlage verwenden.</p>'
       }
         <p class="muted" data-fixed-base-note hidden>Für Fixtexte bei übernommenen Kontrollpunkten zuerst «Gemeinsame Grundvorlage verwenden» abwählen.</p>
+        ${scope === "site" ? '<p class="muted">Wähle pro Kontrollpunkt ein Prüfintervall für die automatische Logbuchpendenz. Bei leerer erster Fälligkeit startet der Punkt in der laufenden Woche. Mit Abschnittstiteln gruppierst du die Punkte nach Anlagenbereich.</p>' : ""}
         <div data-template-rows></div><div class="round-point-actions"><button type="button" class="secondary round-add-point" data-point-action="add">+ Kontrollpunkt ergänzen</button>
         <button type="button" class="secondary round-add-point" data-point-action="add-section">+ Abschnittstitel ergänzen</button></div>`;
       if (scope !== "base") {
@@ -443,6 +514,15 @@ export function createControlRounds({
       });
     };
     fields.onchange = (event) => {
+      if (event.target.matches("[data-point-interval]"))
+        event.target
+          .closest("tr")
+          .querySelector("[data-point-schedule]").hidden = !event.target.value;
+      if (event.target.matches("[data-point-input-type]"))
+        event.target
+          .closest("tr")
+          .querySelector("[data-point-unit-label]").hidden =
+          event.target.value !== "number";
       if (event.target.matches("[data-column-mode]"))
         renderPoints(pointValues());
       if (event.target.name === "useTypes") renderTypes(typeValues());
@@ -451,6 +531,7 @@ export function createControlRounds({
         const next = keepBase()
           ? points.filter(
               (point) =>
+                point.schedule ||
                 point.cells?.some(Boolean) ||
                 !config.base.points.some(
                   (base) =>
@@ -459,10 +540,10 @@ export function createControlRounds({
                 ),
             )
           : [...config.base.points, ...points];
-        if (next.length > 50 && !keepBase()) {
+        const limit = scope === "site" ? maxControlRoundRows : 50;
+        if (next.length > limit && !keepBase()) {
           event.target.checked = true;
-          status.textContent =
-            "Die eigene Liste kann höchstens 50 Kontrollpunkte enthalten.";
+          status.textContent = `Die eigene Liste kann höchstens ${limit} Einträge enthalten.`;
         } else {
           renderPoints(next);
           status.textContent = "";
@@ -609,7 +690,9 @@ export function createControlRounds({
               const label = roundPointLabel(point)
                 .trim()
                 .replace(/\s*[\r\n]+\s*/g, " ");
-              return isRoundSection(point) || point.cells?.some(Boolean)
+              return isRoundSection(point) ||
+                point.schedule ||
+                point.cells?.some(Boolean)
                 ? { ...point, label }
                 : label;
             }),

@@ -36,6 +36,16 @@ export const roundPointLabel = (point) =>
   typeof point === "string" ? point : point.label;
 
 export const standardControlTemplate = "standard";
+export const scheduledControlTemplate = "scheduled";
+export const controlPointIntervals = [
+  ["weekly", "Wöchentlich", "Wöchentlicher Kontrollrundgang"],
+  ["monthly", "Monatlich", "Monatlicher Kontrollrundgang"],
+  ["half-yearly", "Halbjährlich", "Halbjährlicher Kontrollrundgang"],
+  ["yearly", "Jährlich", "Jährlicher Kontrollrundgang"],
+];
+export const maxControlRoundRows = 250;
+export const controlPointCountLabel = (count) =>
+  `${count} Kontrollpunkt${count === 1 ? "" : "e"}`;
 
 export function controlTemplateChoices(templates, siteId) {
   const own = (templates || []).filter(

@@ -15,11 +15,19 @@ Das Dashboard führt zu den offenen, überfälligen und diese Woche erfassten Ar
 
 Das Schliessen mit dem Kreuz behält Eingaben in diesem Browser-Tab bis zum Neuladen oder Abmelden. Beim Speichern entsteht der dauerhafte Eintrag. Unter **Bisherige PDF-Vorlage** sind zuvor eingerichtete PDF-Vorlagen weiterhin verfügbar.
 
+### Fällige Rundgänge im Logbuch
+
+Sobald Kontrollpunkte fällig sind, erscheint am Montag im Logbuch der Heizzentrale eine gemeinsame **Pendenz**. Ist bereits ein Rundgang offen, kommen neu fällige Punkte dazu. Ein längeres fälliges Intervall nimmt die bereits gestarteten kürzeren Intervalle mit. Die Reihenfolge folgt den Anlagenbereichen in der Vorlage.
+
+Öffne die Pendenz und wähle **Selbst übernehmen** oder speichere eine Zuständigkeit. Ohne Zuweisung steht sie auf **@alle**. Mit **Rundgang öffnen** gelangst du zu den Kontrollpunkten. Beim Speichern legt das Cockpit ein PDF ab, setzt die Pendenz auf **Erledigt** und schreibt die Fälligkeit pro Kontrollpunkt fort. Das PDF kannst du auch direkt aus dem erledigten Logbucheintrag öffnen.
+
 ### Vorlagen für Admins
 
 Unter **Kontrollblatt → Vorlagen bearbeiten** die **Gemeinsame Grundvorlage** wählen, um Punkte für alle Heizzentralen zu pflegen, die sie verwenden. Jeder Kontrollpunkt hat ein eigenes Textfeld. Über **Kontrollpunkt ergänzen**, die Pfeile und **Entfernen** lässt sich die Tabelle bearbeiten.
 
-Unter **Diese Heizzentrale** kannst du die Grundvorlage verwenden und eigene Punkte ergänzen. Wenn du die gemeinsame Grundvorlage abwählst, kannst du die ganze Liste für diese Zentrale bearbeiten. Hier bestimmst du auch den PDF-Ablageordner. Mit **Rundgangsart abfragen** kannst du eigene Werte für die Auswahlliste hinterlegen. **Vorlage speichern** übernimmt die Einstellungen des gewählten Bereichs.
+In der **Hauptvorlage** kannst du die Grundvorlage verwenden und eigene Punkte ergänzen. Wenn du die gemeinsame Grundvorlage abwählst, kannst du die ganze Liste für diese Zentrale bearbeiten. Mit **Abschnittstitel ergänzen** gruppierst du die Kontrollpunkte nach Anlagenbereich. Wähle pro Punkt ein Prüfintervall sowie bei Bedarf eine erste Fälligkeit an einem Montag, einen Eingabetyp und eine Einheit. Leere Termine starten in der laufenden Woche. Bestehende Punkte starten mit der Einstellung **Manuell**. Über **Neue Vorlage** kannst du separate manuelle Blätter für Sicherheitsprüfungen und Stillstandsarbeiten anlegen.
+
+In der Hauptvorlage bestimmst du auch den PDF-Ablageordner. Mit **Rundgangsart abfragen** kannst du eigene Werte für die Auswahlliste hinterlegen. **Vorlage speichern** übernimmt die Einstellungen.
 
 ## Dokumente und Anlagen
 

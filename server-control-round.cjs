@@ -1,8 +1,12 @@
 const crypto = require("node:crypto");
 const store = require("./server-security.cjs");
 const examples = require("./src/data/control-round-examples.json");
+const schedule = require("./server-control-schedule.cjs");
 const {
   controlChoices,
+  controlPointIntervals,
+  maxControlRoundRows,
+  scheduledControlTemplate,
   controlTemplateChoices,
   isRoundSection,
   roundPointLabel,
@@ -22,6 +26,41 @@ function baseForm(state) {
 }
 
 function findForm(state, siteId, templateId = standard) {
+  if (templateId === scheduledControlTemplate) {
+    const template = state.data.controlTemplates?.find(
+      (entry) =>
+        entry.siteId === siteId && entry.kind === standard && !entry.id,
+    );
+    const pending = schedule.pending(state.data, siteId);
+    const plan = template && schedule.plan(state.data, template);
+    if (!pending || !plan)
+      throw store.error(
+        "Für diese Heizzentrale ist kein Kontrollrundgang fällig.",
+        404,
+      );
+    const hasMeasurements = plan.effectivePoints.some(
+      (point) => point.schedule?.inputType,
+    );
+    return {
+      ...plan,
+      id: templateId,
+      version: versionOf(template.version, pending.id, plan.effectivePoints),
+      pendingId: pending.id,
+      folderId: template.folderId,
+      columns: [
+        ...template.columns,
+        "Prüfintervall",
+        ...(hasMeasurements ? ["Messwert / Eingabe"] : []),
+      ],
+      fixedColumns: [
+        ...template.fixedColumns,
+        true,
+        ...(hasMeasurements ? [false] : []),
+      ],
+      measurementIndex: hasMeasurements ? template.columns.length + 1 : -1,
+      roundTypes: template.roundTypes,
+    };
+  }
   const base = baseForm(state);
   const saved =
     state.data.controlTemplates?.filter((entry) => entry.siteId === siteId) ||
@@ -50,6 +89,7 @@ function findForm(state, siteId, templateId = standard) {
   const columns = own?.columns || [];
   const fixedColumns = own?.fixedColumns || [];
   const title = own?.title || "Kontrollblatt";
+  const manualPoints = points.filter((point) => !point.schedule);
   return {
     siteId,
     id: templateId,
@@ -68,7 +108,17 @@ function findForm(state, siteId, templateId = standard) {
     fixedColumns,
     title,
     interval: own?.interval || "",
-    effectivePoints: useBase ? [...base.points, ...points] : points,
+    effectivePoints: [
+      ...(useBase ? base.points : []),
+      ...(manualPoints.length === points.length
+        ? manualPoints
+        : manualPoints.filter(
+            (point, index) =>
+              !isRoundSection(point) ||
+              (manualPoints[index + 1] &&
+                !isRoundSection(manualPoints[index + 1])),
+          )),
+    ],
     example: useBase && !state.data.controlRoundBase,
   };
 }
@@ -112,13 +162,15 @@ function text(value, limit, message, required = false) {
   return value.trim();
 }
 
-function pointsFrom(input, minimum, fixedColumns = []) {
-  if (!Array.isArray(input) || input.length < minimum || input.length > 50)
+function pointsFrom(input, minimum, fixedColumns = [], existing = null) {
+  const limit = existing ? maxControlRoundRows : 50;
+  if (!Array.isArray(input) || input.length < minimum || input.length > limit)
     throw store.error(
       minimum
-        ? "Einen bis 50 Kontrollpunkte eingeben."
-        : "Höchstens 50 zusätzliche Kontrollpunkte eingeben.",
+        ? `Einen bis ${limit} Einträge eingeben.`
+        : `Höchstens ${limit} zusätzliche Einträge eingeben.`,
     );
+  const ids = new Set();
   return input.map((point) => {
     const section = isRoundSection(point);
     const values = point?.type === "point";
@@ -142,6 +194,56 @@ function pointsFrom(input, minimum, fixedColumns = []) {
     const cells = fixedColumns.map((fixed, index) =>
       fixed ? extraText(point.cells[index]) : "",
     );
+    if (point.schedule?.interval) {
+      if (
+        !existing ||
+        !controlPointIntervals.some(([key]) => key === point.schedule.interval)
+      )
+        throw store.error("Ein gültiges Prüfintervall auswählen.");
+      const previous = existing.find(
+        (entry) => entry.id && entry.id === point.id,
+      );
+      const id = previous?.id || crypto.randomUUID();
+      if (ids.has(id)) throw store.error("Kontrollpunkt-ID doppelt vergeben.");
+      ids.add(id);
+      const currentMonday = schedule.isoDate(
+        schedule.monday(schedule.day(schedule.swissDate.format(new Date()))),
+      );
+      const firstDue =
+        point.schedule.firstDue || previous?.schedule.firstDue || currentMonday;
+      if (typeof firstDue !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(firstDue))
+        throw store.error("Als erste Fälligkeit einen Montag auswählen.");
+      const date = schedule.day(firstDue);
+      if (
+        !Number.isFinite(date.getTime()) ||
+        schedule.isoDate(date) !== firstDue ||
+        date.getUTCDay() !== 1
+      )
+        throw store.error("Als erste Fälligkeit einen Montag auswählen.");
+      const inputType = point.schedule.inputType || "";
+      if (!["", "number", "text"].includes(inputType))
+        throw store.error("Eine gültige Eingabeart auswählen.");
+      const unit =
+        inputType === "number"
+          ? text(
+              point.schedule.unit ?? "",
+              30,
+              "Die Einheit darf höchstens 30 Zeichen enthalten.",
+            )
+          : "";
+      return {
+        type: "point",
+        id,
+        label,
+        cells,
+        schedule: {
+          interval: point.schedule.interval,
+          firstDue,
+          inputType,
+          unit,
+        },
+      };
+    }
     return cells.some(Boolean) ? { type: "point", label, cells } : label;
   });
 }
@@ -242,7 +344,12 @@ function saveForm(state, site, input, archiveFolder) {
     fixedColumns.some((fixed) => typeof fixed !== "boolean")
   )
     throw store.error("Für jede Zusatzspalte eine Eingabeart auswählen.");
-  const points = pointsFrom(input.points, input.useBase ? 0 : 1, fixedColumns);
+  const points = pointsFrom(
+    input.points,
+    input.useBase ? 0 : 1,
+    fixedColumns,
+    templateId === standard ? templates[index]?.points || [] : null,
+  );
   if (!input.useBase) requireControlPoint(points);
   if (
     input.folderId !== "" &&
@@ -319,6 +426,7 @@ function readRun(site, author, form, input) {
     throw store.error("Eine gültige Rundgangsart auswählen.");
   const [date, time] = clock.format(new Date(startedAt)).split(" ");
   const points = form.effectivePoints.filter((point) => !isRoundSection(point));
+  requireControlPoint(points);
   if (!Array.isArray(input.answers) || input.answers.length !== points.length)
     throw store.error("Für jeden Kontrollpunkt Ja oder Nein auswählen.");
   let answerIndex = 0;
@@ -327,13 +435,30 @@ function readRun(site, author, form, input) {
     const answer = input.answers[answerIndex++];
     if (!controlChoices.some(([status]) => status === answer?.status))
       throw store.error("Für jeden Kontrollpunkt Ja oder Nein auswählen.");
+    const measurement =
+      form.measurementIndex >= 0 && point.schedule?.inputType
+        ? extraText(answer.cells?.[form.measurementIndex])
+        : "";
+    if (
+      point.schedule?.inputType &&
+      (!measurement ||
+        (point.schedule.inputType === "number" &&
+          (!/^-?\d+(?:[.,]\d+)?$/.test(measurement) ||
+            !Number.isFinite(Number(measurement.replace(",", "."))))))
+    )
+      throw store.error(
+        `Für «${roundPointLabel(point)}» eine gültige Eingabe erfassen.`,
+      );
     return {
       point: roundPointLabel(point),
+      ...(form.pendingId ? { pointId: point.id } : {}),
       status: answer.status,
       cells: form.columns.map((_, index) =>
-        form.fixedColumns[index]
-          ? (point.cells?.[index] ?? "")
-          : extraText(answer.cells?.[index]),
+        index === form.measurementIndex
+          ? [measurement, point.schedule.unit].filter(Boolean).join(" ")
+          : form.fixedColumns[index]
+            ? (point.cells?.[index] ?? "")
+            : extraText(answer.cells?.[index]),
       ),
       comment: text(
         answer.comment ?? "",
@@ -348,6 +473,7 @@ function readRun(site, author, form, input) {
     siteName: site.name,
     title: form.title,
     templateId: form.id,
+    ...(form.pendingId ? { pendingId: form.pendingId } : {}),
     templateVersion: form.version,
     interval: form.interval,
     columns: form.columns,

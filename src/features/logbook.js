@@ -295,7 +295,7 @@ export function createLogbook(context) {
               `<tr><td><b>${fmt(e.occurredAt)}</b><small>${time(e.occurredAt)} Uhr</small></td>${!current ? `<td><b>${esc(network(site(e.siteId).heatNetworkId).name)}</b><small>${esc(site(e.siteId).name)}</small></td>` : ""}<td class="description"><small>${esc([plant(e.plantId), e.activity].filter(Boolean).join(" · "))}</small><button data-entry="${e.id}">${esc(e.title)}</button></td><td><div class="badges">${badges(e)}</div></td><td>${esc(author(e))}</td><td>${esc(
                 assignees(e)
                   .map((u) => u.name)
-                  .join(", ") || "—",
+                  .join(", ") || (e.controlRoundPending ? "@alle" : "—"),
               )}</td><td><button class="icon-button" data-entry="${e.id}" aria-label="Eintrag öffnen: ${esc(e.title)}" title="Eintrag öffnen">${icon("chevron")}</button></td></tr>`,
           )
           .join("")}</tbody></table></div>`
@@ -821,6 +821,10 @@ export function createLogbook(context) {
     let { current, filters, onlyOpen } = getState();
     const e = data.entries.find((x) => x.id === id);
     if (!e || !context.isVisible(e)) return;
+    if (e.controlRoundPending) {
+      controlPendingDetail(e);
+      return;
+    }
     const mayEdit = isAdministrator(user) || !archivedEntry(e);
     const mayDelete = canDeleteEntry(user, e);
     show(
@@ -890,6 +894,42 @@ export function createLogbook(context) {
               e.attachments.find((a) => a.id === b.dataset.file).name,
             )),
       );
+  }
+  function controlPendingDetail(entry) {
+    const finished = entry.status === "Erledigt";
+    const assigned = responsibility(entry);
+    const people = data.users.filter(
+      (person) => person.active !== false || person.id === assigned,
+    );
+    show(`<div class="modal-heading"><div><div class="eyebrow">${esc(site(entry.siteId).name)}</div><h2>${esc(entry.title)}</h2></div><button type="button" class="close icon-button" aria-label="Schliessen">✕</button></div>
+      <div class="form-body"><div class="detail-meta">${badges(entry)}</div><p>${esc(entry.description)}</p>
+      ${
+        finished
+          ? `<p>Ausgeführt von ${esc(entry.updatedByName)} am ${fmt(entry.completedAt)}.</p>
+           <a href="/api/sites/${encodeURIComponent(entry.siteId)}/control-report/${encodeURIComponent(entry.controlRunId)}?inline=1" target="_blank" rel="noopener noreferrer">Kontrollblatt als PDF öffnen</a>`
+          : `<p>Fällig seit ${fmt(entry.dueDate + "T12:00:00")}.</p>
+           <label>Zuständigkeit<select id="control-assignee">${options([["", "@alle"], ...people.map((person) => [person.id, person.name])], assigned)}</select></label>
+           <div class="round-point-actions"><button type="button" class="secondary" id="control-assign">Zuweisung speichern</button>
+           ${assigned !== user.id ? '<button type="button" class="secondary" id="control-claim">Selbst übernehmen</button>' : ""}</div>
+           <p role="alert" id="control-assignment-status"></p>`
+      }
+      </div>${finished ? "" : '<div class="modal-footer"><button type="button" class="primary" id="control-start">Rundgang öffnen</button></div>'}`);
+    if (finished) return;
+    const assign = (assigneeId) => {
+      try {
+        context.assignControlRound(entry, assigneeId);
+        render();
+        entryDetail(entry.id);
+        toast("Zuständigkeit gespeichert.");
+      } catch (error) {
+        $("#control-assignment-status").textContent = error.message;
+        context.recoverSession?.(error);
+      }
+    };
+    $("#control-assign").onclick = () => assign($("#control-assignee").value);
+    if ($("#control-claim"))
+      $("#control-claim").onclick = () => assign(user.id);
+    $("#control-start").onclick = () => context.openControlRound(entry);
   }
   function removeEntry(id) {
     const entry = data.entries.find((e) => e.id === id);
