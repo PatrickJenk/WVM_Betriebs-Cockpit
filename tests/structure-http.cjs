@@ -991,6 +991,92 @@ async function call(url, method = "GET", payload, token) {
   {
     const schedule = require("../server-control-schedule.cjs");
     const { intervalsFor } = require("../src/services/control-sheet.js");
+    const plannedDate = (interval, at, last) =>
+      schedule.plan(
+        {
+          controlRuns: last
+            ? [
+                {
+                  siteId: "plan",
+                  templateId: "scheduled",
+                  at: last,
+                  items: [{ pointId: "point" }],
+                },
+              ]
+            : [],
+        },
+        {
+          siteId: "plan",
+          columns: [],
+          intervals: [{ id: "test", label: "Test", ...interval }],
+          points: [
+            {
+              type: "point",
+              id: "point",
+              label: "Kontrollpunkt",
+              schedule: { interval: "test", firstDue: "2026-01-01" },
+            },
+          ],
+        },
+        new Date(at),
+      )?.due;
+    assert.equal(
+      plannedDate(
+        { unit: "weeks", every: 1, timing: "weekday", weekday: 5 },
+        "2026-01-01T12:00:00Z",
+      ),
+      undefined,
+    );
+    assert.equal(
+      plannedDate(
+        { unit: "weeks", every: 1, timing: "weekday", weekday: 5 },
+        "2026-01-02T12:00:00Z",
+      ),
+      "2026-01-02",
+    );
+    assert.equal(
+      plannedDate(
+        {
+          unit: "months",
+          every: 1,
+          timing: "ordinal-weekday",
+          weekday: 4,
+          ordinal: 2,
+        },
+        "2026-01-08T12:00:00Z",
+      ),
+      "2026-01-08",
+    );
+    assert.equal(
+      plannedDate(
+        {
+          unit: "months",
+          every: 6,
+          timing: "ordinal-weekday",
+          weekday: 1,
+          ordinal: 1,
+          startDate: "2026-02-01",
+        },
+        "2026-08-03T12:00:00Z",
+        "2026-02-02T12:00:00Z",
+      ),
+      "2026-08-03",
+    );
+    assert.equal(
+      plannedDate(
+        {
+          unit: "months",
+          every: 12,
+          timing: "ordinal-weekday",
+          weekday: 1,
+          ordinal: 1,
+          startDate: "2026-08-01",
+        },
+        "2027-08-02T12:00:00Z",
+        "2026-08-03T12:00:00Z",
+      ),
+      "2027-08-02",
+    );
     const calendar = {
       siteId: "calendar",
       columns: [],

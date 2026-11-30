@@ -293,6 +293,71 @@ async function run() {
     "Nachträglich verändert";
   assert.equal((await call("state", "PUT", altered, epc)).status, 403);
 
+  for (const company of ["WVM", "EPC"]) {
+    for (let roles = 1; roles <= 7; roles++) {
+      const initials = company[0] + "R" + roles;
+      const account = await create(
+        {
+          name: "Logbuch " + initials,
+          initials,
+          email: initials.toLowerCase() + "@example.invalid",
+          company,
+          userRole: Boolean(roles & 1),
+          leadership: Boolean(roles & 2),
+          admin: Boolean(roles & 4),
+        },
+        administrator,
+      );
+      assert.equal(
+        account.status,
+        201,
+        `${initials}: ${account.value.error || ""}`,
+      );
+      const startPassword = sent.text.match(/Startpasswort: (\S+)/)[1];
+      const firstLogin = await login(initials, startPassword);
+      const activated = await call(
+        "password",
+        "POST",
+        {
+          password: "TestLogbuchPassword2026!",
+        },
+        firstLogin.value.token,
+      );
+      assert.equal(activated.status, 200, initials);
+      const token = activated.value.token;
+      const current = (await state(token)).value;
+      const entryId = "logbook-role-" + initials;
+      current.data.entries.push({
+        id: entryId,
+        siteId: historic.siteId,
+        plantId: historic.plantId,
+        status: "Pendenz",
+        title: "Kontrolle erfasst",
+        description: "Erster Eintrag",
+      });
+      const created = await call("state", "PUT", current, token);
+      assert.equal(
+        created.status,
+        200,
+        `${initials}: ${created.value.error || ""}`,
+      );
+      const entry = created.value.data.entries.find(({ id }) => id === entryId);
+      assert.equal(entry.createdById, account.value.accountId);
+      assert.equal(entry.createdCompany, company);
+      entry.description += "\nErgänzung";
+      const updated = await call("state", "PUT", created.value, token);
+      assert.equal(
+        updated.status,
+        200,
+        `${initials}: ${updated.value.error || ""}`,
+      );
+      assert.equal(
+        updated.value.data.entries.find(({ id }) => id === entryId).description,
+        "Erster Eintrag\nErgänzung",
+      );
+    }
+  }
+
   const testTerminal = `
     process.argv.splice(1, 0, "tools/setup-backup-admin.cjs");
     Object.defineProperty(process.stdin, "isTTY", { value: true });
@@ -362,7 +427,7 @@ async function run() {
   const rotated = await login("BA", rotatedPassword);
   assert.equal(rotated.value.accountId, recovery.id);
   console.log(
-    "Passed: admin-only invitations, SMTP failure and retry, forced password change, independent roles, deactivation and backup account protection.",
+    "Passed: account lifecycle, backup admin protection, and logbook creation and editing for all 14 WVM/EPC role combinations.",
   );
 }
 

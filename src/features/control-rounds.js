@@ -43,6 +43,8 @@ export function createControlRounds({
     `<div class="modal-heading"><h2>${esc(label)}</h2><button type="button" class="close icon-button" aria-label="Schliessen">×</button></div>`;
   const field = (form, name) => form.elements.namedItem(name);
   const mark = '<span class="round-mark" aria-hidden="true"></span>';
+  const oldHandbookHint = (label) =>
+    /^hinweis aus dem pflichtenheft$/i.test(label.trim());
   const choices = (cells) =>
     controlChoices
       .map(
@@ -171,7 +173,10 @@ export function createControlRounds({
         if (tracked) {
           const inputType = point.schedule?.inputType;
           const hints = columns.flatMap((label, col) =>
-            col !== intervalColumn && fixedColumns[col] && point.cells?.[col]
+            col !== intervalColumn &&
+            !oldHandbookHint(label) &&
+            fixedColumns[col] &&
+            point.cells?.[col]
               ? [point.cells[col]]
               : [],
           );
@@ -387,6 +392,12 @@ export function createControlRounds({
     const removeTemplate = form.querySelector("[data-template-delete]");
     let catalogue = [];
     const intervalOptions = () => catalogue.map(({ id, label }) => [id, label]);
+    const starterPoints = () =>
+      Array.from({ length: 6 }, () => [
+        { type: "section", label: "" },
+        { type: "point", label: "" },
+        { type: "point", label: "" },
+      ]).flat();
     const defaultInterval = () =>
       catalogue.find(({ id }) => id === "weekly")?.id || catalogue[0]?.id;
     const selectScope = field(form, "scope");
@@ -475,10 +486,21 @@ export function createControlRounds({
             .join("")
         : "";
       let area = "";
+      let sectionNumber = 0;
+      let pointNumber = 0;
       const rows = points
         .map((point, index) => {
           const section = isRoundSection(point);
-          if (section) area = point.label;
+          if (section) {
+            area = point.label;
+            sectionNumber++;
+            pointNumber = 0;
+          } else pointNumber++;
+          const number = section
+            ? String(sectionNumber)
+            : sectionNumber
+              ? `${sectionNumber}.${pointNumber}`
+              : String(pointNumber);
           const canMoveUp = section
             ? points.slice(0, index).some(isRoundSection)
             : index > 0;
@@ -492,9 +514,9 @@ export function createControlRounds({
                 .map((column, col) => {
                   const input = `<input ${fixed[col] ? 'type="text"' : 'type="hidden"'} data-template-cell aria-label="${esc((column || "Zusatzspalte") + " – Kontrollpunkt " + (index + 1))}" maxlength="150" value="${esc(point.cells?.[col] || "")}">`;
                   return automatic
-                    ? fixed[col]
+                    ? fixed[col] && !oldHandbookHint(column)
                       ? `<label>${esc(column)}${input}</label>`
-                      : input
+                      : `<span hidden>${input}</span>`
                     : `<td>${input}</td>`;
                 })
                 .join("");
@@ -502,27 +524,21 @@ export function createControlRounds({
             automatic && !section
               ? `<details data-point-schedule><summary>Einstellungen</summary>
                 <label>Prüfintervall<select data-point-interval>${options(intervalOptions(), point.schedule?.interval || defaultInterval())}</select></label>
-                <label>Erste Fälligkeit<input type="date" data-point-first-due value="${esc(point.schedule?.firstDue || "")}"></label>
+                <input type="hidden" data-point-first-due value="${esc(point.schedule?.firstDue || "")}">
                 <label class="check-label" data-ash-setting><input type="checkbox" data-point-ash ${isAshTask(point) ? "checked" : ""}> Nur bei Ascheentleerung</label>
               </details>${isAshTask(point) ? "<small data-ash-badge>Nur bei Ascheentleerung</small>" : "<small data-ash-badge hidden>Nur bei Ascheentleerung</small>"}`
               : "";
           const response =
             automatic && !section
               ? `<td>Ja / Nein</td><td>
-                <label><select aria-label="Messwert für Kontrollpunkt ${index + 1}" data-point-input-type>${options(
-                  [
-                    ["", "Kein Messwert"],
-                    ["number", "Messwert erfassen"],
-                    ["text", "Texteingabe"],
-                  ],
-                  point.schedule?.inputType || "",
-                )}</select></label>
-                <div data-point-measurement ${point.schedule?.inputType === "number" ? "" : "hidden"}>
+                <label class="check-label"><input type="checkbox" data-require-measurement ${point.schedule?.inputType ? "checked" : ""}> Messwert erfassen</label>
+                <input type="hidden" data-point-input-type value="${esc(point.schedule?.inputType || "")}">
+                <div data-point-measurement ${point.schedule?.inputType ? "" : "hidden"}>
                   <label>Beschreibung<input data-point-measurement-description maxlength="150" placeholder="z. B. Vorlaufdruck" value="${esc(point.schedule?.measurementDescription || "")}"></label>
                   <label>Einheit<input data-point-unit maxlength="30" placeholder="z. B. bar" value="${esc(point.schedule?.unit || "")}"></label>
                 </div></td><td><small>Im Rundgang ausfüllbar</small>${extraCells}</td>`
               : "";
-          return `<tr class="${section ? "round-section" : ""}">${automatic && !section ? `<td data-point-area>${esc(area || "—")}</td>` : ""}<td ${section ? `colspan="${span}"` : ""}><textarea data-template-point="${section ? "section" : "check"}" data-point-id="${esc(point.id || "")}" aria-label="${label} ${index + 1}" placeholder="${section ? "Anlagenbereich, z. B. Fernwärmepumpen" : label}" rows="${section ? 1 : 3}" maxlength="240" required>${esc(roundPointLabel(point))}</textarea></td>
+          return `<tr class="${section ? "round-section" : ""}">${automatic && !section ? `<td>${esc(sectionNumber || "")} <span data-point-area>${esc(area)}</span></td>` : ""}<td ${section ? `colspan="${span}"` : ""}>${automatic ? `<small class="round-point-number">${esc(number)}</small>` : ""}<textarea data-template-point="${section ? "section" : "check"}" data-point-id="${esc(point.id || "")}" aria-label="${label} ${number}" placeholder="${label}" rows="${section ? 1 : 3}" maxlength="240" ${automatic ? "" : "required"}>${esc(roundPointLabel(point))}</textarea></td>
         ${response}${automatic ? "" : extraCells}<td><div class="round-point-actions">
         ${section ? `<button type="button" class="secondary" data-point-action="add-under" data-index="${index}">+ Punkt hier</button>` : ""}
         <button type="button" class="secondary" data-point-action="up" data-index="${index}" aria-label="${label} nach oben" ${canMoveUp ? "" : "disabled"}>↑</button>
@@ -594,13 +610,13 @@ export function createControlRounds({
           : "";
       const extras =
         scope !== "base"
-          ? `<details class="round-template-settings"><summary>Vorlageneinstellungen</summary><div class="round-template-options">
-        ${automatic ? manualHeading : ""}
+          ? `<div class="round-template-options round-template-archive">
         <label>Ablageordner für PDFs<select name="folderId">${options(folderOptions, current.folderId)}</select></label>
+        <div hidden>${automatic ? manualHeading : ""}
         ${automatic ? '<input type="hidden" name="useBase">' : `<label class="check-label"><input type="checkbox" name="useBase" ${current.useBase ? "checked" : ""}> Gemeinsame Grundvorlage verwenden</label>`}
         <label class="check-label"><input type="checkbox" name="useTypes" ${(current.useTypes ?? !!current.roundTypes?.length) ? "checked" : ""}> Rundgangsart abfragen</label>
         <div data-types><div data-type-rows></div><button type="button" class="secondary" data-type-add>+ Auswahlwert ergänzen</button></div>
-        <div><div data-column-rows></div><button type="button" class="secondary" data-column-add>+ Zusatzspalte ergänzen</button></div></div></details>`
+        <div><div data-column-rows></div><button type="button" class="secondary" data-column-add>+ Zusatzspalte ergänzen</button></div></div></div>`
           : "";
       fields.innerHTML = `
         ${
@@ -614,19 +630,19 @@ export function createControlRounds({
           <button type="button" class="secondary" data-point-action="add">+ Kontrollpunkt</button>
           <button type="button" class="secondary" data-point-action="add-section">+ Anlagenbereich</button>
         </div>
-        ${automatic ? `<div class="round-editor-toolbar"><label class="check-label"><input type="checkbox" name="ashEnabled" ${current.ashEnabled ? "checked" : ""}> Ascheentleerung in dieser Heizzentrale abfragen</label>${config.starter?.length ? '<button type="button" class="secondary" data-copy-starter>Grundlage übernehmen</button>' : ""}</div>` : ""}
+        ${automatic ? `<div class="round-editor-toolbar"><label class="check-label"><input type="checkbox" name="ashEnabled" ${current.ashEnabled ? "checked" : ""}> Ascheentleerung in dieser Heizzentrale abfragen</label><button type="button" class="secondary" data-copy-starter>Grundvorlage öffnen</button></div>` : ""}
         ${automatic ? intervalEditor() : ""}
         ${automatic && sources.length ? `<details class="round-template-settings"><summary>Punkte aus einer bisherigen Vorlage kopieren</summary><div class="round-editor-toolbar"><label>Quellvorlage<select data-import-template>${options([["", "Bitte auswählen"], ...sources.map((entry) => [entry.id, templateLabel(entry)])], "")}</select></label><label>Prüfintervall für neue Punkte<select data-import-interval>${options([["", "Bitte auswählen"], ...intervalOptions()], "")}</select></label><button type="button" class="secondary" data-import-points>In den Entwurf kopieren</button></div><p class="muted">Gleichnamige Punkte im selben Anlagenbereich werden übersprungen. Fixtexte werden bei gleichnamigen Fixtextspalten übernommen.</p></details>` : ""}
         <p class="muted" data-fixed-base-note hidden>Für Fixtexte bei übernommenen Kontrollpunkten zuerst «Gemeinsame Grundvorlage verwenden» abwählen.</p>
         <div data-template-rows></div>${extras}
-        ${automatic ? '<details class="round-template-settings"><summary>Zentrale Vorlage leeren</summary><p>Entfernt alle Abschnitte und Kontrollpunkte aus dem Entwurf. Prüfintervalle und abgeschlossene Rundgänge bleiben verfügbar.</p><button type="button" class="danger-button" data-clear-points>Punkte aus dem Entwurf entfernen</button></details>' : ""}`;
+        ${automatic ? '<div class="round-editor-toolbar"><button type="button" class="danger-button" data-clear-points>Zentrale Vorlage leeren</button></div>' : ""}`;
       if (scope !== "base") {
         renderColumns(current.columns || [], current.fixedColumns || []);
         renderTypes(current.roundTypes?.length ? current.roundTypes : [""]);
       }
       renderPoints(
-        automatic && current.useBase
-          ? [...config.base.points, ...current.points]
+        automatic && !current.points.length && !copies.has(scope)
+          ? starterPoints()
           : current.points,
       );
     }
@@ -654,11 +670,36 @@ export function createControlRounds({
           )}</select></label>
           <label data-interval-timing-label ${entry.unit === "months" ? "" : "hidden"}>Fälligkeit<select data-interval-timing>${options(
             [
+              ["ordinal-weekday", "Bestimmter Wochentag im Monat"],
               ["anchored", "Nach Rhythmus ab Startdatum"],
-              ["last-monday", "Letzter Montag im Monat"],
             ],
-            entry.timing || "anchored",
+            entry.timing === "last-monday"
+              ? "ordinal-weekday"
+              : entry.timing || "anchored",
           )}</select></label>
+          <label data-interval-ordinal-label ${entry.unit === "months" && entry.timing !== "anchored" ? "" : "hidden"}>Position im Monat<select data-interval-ordinal>${options(
+            [
+              ["1", "Erster"],
+              ["2", "Zweiter"],
+              ["3", "Dritter"],
+              ["4", "Vierter"],
+              ["-1", "Letzter"],
+            ],
+            String(entry.ordinal ?? (entry.timing === "last-monday" ? -1 : 1)),
+          )}</select></label>
+          <label data-interval-weekday-label ${entry.unit === "weeks" || (entry.unit === "months" && entry.timing !== "anchored") ? "" : "hidden"}>Wochentag<select data-interval-weekday>${options(
+            [
+              ["1", "Montag"],
+              ["2", "Dienstag"],
+              ["3", "Mittwoch"],
+              ["4", "Donnerstag"],
+              ["5", "Freitag"],
+              ["6", "Samstag"],
+              ["0", "Sonntag"],
+            ],
+            String(entry.weekday ?? 1),
+          )}</select></label>
+          <label>Erstes Datum<input type="date" data-interval-start value="${esc(entry.startDate || "")}"></label>
           <button type="button" class="secondary" data-interval-action="up" aria-label="Intervall nach oben" ${index === 0 ? "disabled" : ""}>↑</button>
           <button type="button" class="secondary" data-interval-action="down" aria-label="Intervall nach unten" ${index === catalogue.length - 1 ? "disabled" : ""}>↓</button>
           <label>Bei Löschung zuweisen an<select data-interval-replace>${options([["", "Bitte auswählen"], ...intervalOptions().filter(([id]) => id !== entry.id)], "")}</select></label>
@@ -676,7 +717,12 @@ export function createControlRounds({
         timing:
           row.querySelector("[data-interval-unit]").value === "months"
             ? row.querySelector("[data-interval-timing]").value
-            : "anchored",
+            : row.querySelector("[data-interval-unit]").value === "weeks"
+              ? "weekday"
+              : "anchored",
+        weekday: Number(row.querySelector("[data-interval-weekday]").value),
+        ordinal: Number(row.querySelector("[data-interval-ordinal]").value),
+        startDate: row.querySelector("[data-interval-start]").value,
       }));
     showFields();
     if (copies.has(scope)) status.textContent = "Entwurf wiederhergestellt.";
@@ -686,7 +732,7 @@ export function createControlRounds({
         let row = event.target.closest("tr").nextElementSibling;
         while (row && !row.classList.contains("round-section")) {
           const area = row.querySelector("[data-point-area]");
-          if (area) area.textContent = event.target.value || "—";
+          if (area) area.textContent = event.target.value;
           row = row.nextElementSibling;
         }
       }
@@ -709,11 +755,21 @@ export function createControlRounds({
       });
     };
     fields.onchange = (event) => {
-      if (event.target.matches("[data-interval-unit]"))
-        event.target
-          .closest("[data-interval-row]")
-          .querySelector("[data-interval-timing-label]").hidden =
-          event.target.value !== "months";
+      if (
+        event.target.matches("[data-interval-unit], [data-interval-timing]")
+      ) {
+        const row = event.target.closest("[data-interval-row]");
+        const unit = row.querySelector("[data-interval-unit]").value;
+        const ordinal =
+          unit === "months" &&
+          row.querySelector("[data-interval-timing]").value ===
+            "ordinal-weekday";
+        row.querySelector("[data-interval-timing-label]").hidden =
+          unit !== "months";
+        row.querySelector("[data-interval-ordinal-label]").hidden = !ordinal;
+        row.querySelector("[data-interval-weekday-label]").hidden =
+          unit !== "weeks" && !ordinal;
+      }
       if (event.target.matches("[data-point-ash]"))
         event.target.closest("td").querySelector("[data-ash-badge]").hidden =
           !event.target.checked;
@@ -735,11 +791,16 @@ export function createControlRounds({
           );
         }
       }
-      if (event.target.matches("[data-point-input-type]"))
-        event.target
-          .closest("tr")
-          .querySelector("[data-point-measurement]").hidden =
-          event.target.value !== "number";
+      if (event.target.matches("[data-require-measurement]")) {
+        const row = event.target.closest("tr");
+        row.querySelector("[data-point-input-type]").value = event.target
+          .checked
+          ? "number"
+          : "";
+        row.querySelector("[data-point-measurement]").hidden =
+          !event.target.checked;
+        remember();
+      }
       if (event.target.matches("[data-column-mode]"))
         renderPoints(pointValues());
       if (event.target.name === "useTypes") renderTypes(typeValues());
@@ -843,47 +904,10 @@ export function createControlRounds({
     }
     fields.onclick = (event) => {
       if (event.target.closest("[data-copy-starter]")) {
-        const points = pointValues();
-        const interval =
-          catalogue.find(({ id }) => id === "weekly")?.id || catalogue[0].id;
-        const names = new Map(
-          points
-            .filter((point) => !isRoundSection(point))
-            .map((point) => [
-              roundPointLabel(point).trim().toLowerCase(),
-              point,
-            ]),
-        );
-        const additions = [];
-        let section;
-        for (const point of config.starter) {
-          if (isRoundSection(point)) {
-            section = point;
-            continue;
-          }
-          const existing = names.get(point.toLowerCase());
-          if (existing) {
-            existing.schedule ??= { interval };
-            continue;
-          }
-          if (section) additions.push(section);
-          section = undefined;
-          additions.push({
-            type: "point",
-            label: point,
-            cells: columnValues().map(() => ""),
-            schedule: { interval },
-          });
-        }
-        if (points.length + additions.length > maxControlRoundRows) {
-          status.textContent =
-            "Die Grundlage passt nicht mehr in diese Vorlage.";
-          return;
-        }
-        renderPoints([...points, ...additions]);
+        renderPoints(starterPoints());
         remember();
         status.textContent =
-          "Grundlage im Entwurf. Prüfe die Punkte und speichere die Vorlage.";
+          "Leere Grundvorlage im Entwurf geöffnet. Die gespeicherte Vorlage ändert sich erst beim Speichern.";
         return;
       }
       if (event.target.closest("[data-clear-points]")) {
@@ -1133,6 +1157,27 @@ export function createControlRounds({
       event.preventDefault();
       if (isAdditional()) return;
       const current = editorValues();
+      if (scope === "site") {
+        let sectionNumber = 0;
+        let section;
+        const filled = [];
+        for (const point of current.points) {
+          if (isRoundSection(point)) {
+            sectionNumber++;
+            section = point;
+          } else if (roundPointLabel(point).trim()) {
+            if (section)
+              filled.push({
+                ...section,
+                label:
+                  section.label.trim() || `Anlagenbereich ${sectionNumber}`,
+              });
+            section = undefined;
+            filled.push(point);
+          }
+        }
+        current.points = filled;
+      }
       try {
         repository.saveControlSheet(
           siteId,

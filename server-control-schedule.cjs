@@ -34,7 +34,7 @@ function nextDate(date, interval, firstDue) {
   return isoDate(rounded > end ? shiftDays(rounded, -7) : rounded);
 }
 
-function calendarDue(firstDue, last, every) {
+function calendarDue(firstDue, last, every, weekday = 1, ordinal = -1) {
   const anchor = day(firstDue);
   const latest = last && day(last);
   const monthDistance = latest
@@ -43,24 +43,40 @@ function calendarDue(firstDue, last, every) {
       anchor.getUTCMonth()
     : 0;
   let offset = Math.max(0, Math.floor(monthDistance / every) * every);
-  const endMonday = () =>
-    isoDate(
-      monday(
-        new Date(
-          Date.UTC(
-            anchor.getUTCFullYear(),
-            anchor.getUTCMonth() + offset + 1,
-            0,
-          ),
-        ),
+  const occurrence = () => {
+    const year = anchor.getUTCFullYear();
+    const month = anchor.getUTCMonth() + offset;
+    const end = new Date(Date.UTC(year, month + 1, 0));
+    if (ordinal === -1)
+      return isoDate(shiftDays(end, -((end.getUTCDay() - weekday + 7) % 7)));
+    const first = new Date(Date.UTC(year, month, 1));
+    return isoDate(
+      shiftDays(
+        first,
+        ((weekday - first.getUTCDay() + 7) % 7) + (ordinal - 1) * 7,
       ),
     );
-  let due = endMonday();
+  };
+  let due = occurrence();
   if (due < firstDue || (last && due <= last)) {
     offset += every;
-    due = endMonday();
+    due = occurrence();
   }
   return due;
+}
+
+function weeklyDue(start, last, every, weekday) {
+  const first = day(start);
+  const period = 7 * every;
+  let anchor = shiftDays(monday(first), (weekday + 6) % 7);
+  if (anchor < first) anchor = shiftDays(anchor, period);
+  const elapsed = last ? (day(last) - anchor) / 86400000 : -1;
+  return isoDate(
+    shiftDays(
+      anchor,
+      elapsed >= 0 ? (Math.floor(elapsed / period) + 1) * period : 0,
+    ),
+  );
 }
 
 function plan(data, template, now = new Date(), selectedInterval) {
@@ -92,23 +108,32 @@ function plan(data, template, now = new Date(), selectedInterval) {
       const rank = rankOf(interval);
       const last = latest.get(point.id);
       const frequency = intervals[rank];
+      const start = frequency.startDate || firstDue;
       const next =
-        frequency.unit === "months" && frequency.timing === "last-monday"
-          ? calendarDue(firstDue, last, frequency.every)
-          : last
-            ? nextDate(last, frequency, firstDue)
-            : firstDue;
-      return { point, rank, due: next < firstDue ? firstDue : next };
+        frequency.timing === "weekday"
+          ? weeklyDue(start, last, frequency.every, frequency.weekday)
+          : ["last-monday", "ordinal-weekday"].includes(frequency.timing)
+            ? calendarDue(
+                start,
+                last,
+                frequency.every,
+                frequency.weekday,
+                frequency.ordinal,
+              )
+            : last && last >= start
+              ? nextDate(last, frequency, start)
+              : start;
+      return { point, rank, start, due: next < start ? start : next };
     });
   const due = schedule.filter(({ due }) => due <= today);
   const longest = selectedInterval
     ? rankOf(selectedInterval)
     : Math.max(...due.map(({ rank }) => rank));
   if (longest < 0) return null;
-  const included = schedule.filter(({ rank, point, due }) =>
+  const included = schedule.filter(({ rank, start, due }) =>
     selectedInterval
       ? rank <= longest
-      : due <= today || (rank < longest && point.schedule.firstDue <= today),
+      : due <= today || (rank < longest && start <= today),
   );
   const selected = new Set(included.map(({ point }) => point.id));
   const effectivePoints = [];

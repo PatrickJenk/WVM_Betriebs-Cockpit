@@ -21,7 +21,7 @@ Das Schliessen mit dem Kreuz behält Eingaben in diesem Browser-Tab bis zum Neul
 
 Sobald Kontrollpunkte fällig sind, erscheint im Logbuch der Heizzentrale eine gemeinsame **Pendenz**. Ist bereits ein Rundgang offen, kommen neu fällige Punkte dazu. Ein längeres fälliges Intervall nimmt die bereits gestarteten kürzeren Intervalle mit. Die Reihenfolge folgt den Anlagenbereichen in der Vorlage.
 
-Das Cockpit hebt oben den aktuell fälligen Rundgang hervor. Monatliche Punkte sind standardmässig am letzten Montag im Monat fällig. Unter **Prüfintervalle verwalten → Fälligkeit** kannst du für Monatsintervalle auf einen Rhythmus ab Startdatum wechseln.
+Das Cockpit hebt oben den aktuell fälligen Rundgang hervor. Unter **Prüfintervalle verwalten** kannst du für Wochenintervalle den Wochentag wählen. Für Monatsintervalle kannst du zum Beispiel den zweiten Donnerstag oder den letzten Montag einstellen. Das erste Datum bestimmt den Startmonat. Mit **Alle 6 Monate** oder **Alle 12 Monate** legst du damit auch halbjährliche und jährliche Termine fest.
 
 Öffne die Pendenz und wähle **Selbst übernehmen** oder speichere eine Zuständigkeit. Ohne Zuweisung steht sie auf **@alle**. Mit **Rundgang öffnen** gelangst du zu den Kontrollpunkten. Beim Speichern legt das Cockpit ein PDF ab, setzt die Pendenz auf **Erledigt** und schreibt die Fälligkeit pro Kontrollpunkt fort. Das PDF kannst du auch direkt aus dem erledigten Logbucheintrag öffnen.
 
@@ -29,15 +29,15 @@ Das Cockpit hebt oben den aktuell fälligen Rundgang hervor. Monatliche Punkte s
 
 Unter **Kontrollblatt → Vorlagen bearbeiten** die **Hauptvorlage – automatische Rundgänge** öffnen. Jede Heizzentrale hat eine zentrale Vorlage.
 
-In jeder Heizzentrale kannst du mit **Grundlage übernehmen** gemeinsame Startpunkte in den Entwurf kopieren und danach auf die Anlage abstimmen.
+**Grundvorlage öffnen** zeigt sechs leere Anlagenbereiche mit je zwei nummerierten Kontrollpunkten im Entwurf. Beim Speichern werden nur ausgefüllte Kontrollpunkte übernommen. Die Einstellung für die Ascheentleerung gehört zur jeweiligen Heizzentrale.
 
-Mit **+ Anlagenbereich** legst du eine Gruppe an. Über **+ Punkt hier** fügst du ihr einen Kontrollpunkt hinzu. Die Pfeile verschieben Kontrollpunkte oder ganze Anlagenbereiche. Neue Punkte erhalten standardmässig das wöchentliche Prüfintervall. Unter **Einstellungen** kannst du Intervall und ersten Termin ändern.
+Mit **+ Anlagenbereich** legst du eine Gruppe an. Über **+ Punkt hier** fügst du ihr einen Kontrollpunkt hinzu. Die Pfeile verschieben Kontrollpunkte oder ganze Anlagenbereiche. Neue Punkte erhalten standardmässig das wöchentliche Prüfintervall. Unter **Einstellungen** kannst du dem Punkt ein anderes Intervall zuweisen.
 
 Unter **Einstellungen** kannst du einen Punkt auch als **Nur bei Ascheentleerung** markieren. Er erscheint bei der Auswahl **Ja** und löst keine eigene Logbuchpendenz aus. In der Spalte **Messwert** legst du bei Bedarf eine Beschreibung und Einheit fest. Im Rundgang hat jeder Punkt ein eigenes Bemerkungsfeld.
 
 Unter **Prüfintervalle verwalten** stellst du Name, Häufigkeit und Reihenfolge ein. Setze die häufigsten Intervalle nach oben. Um ein verwendetes Intervall zu löschen, wähle zuerst ein Ersatzintervall für die betroffenen Kontrollpunkte und speichere die Vorlage.
 
-Über **Punkte aus einer bisherigen Vorlage kopieren** übernimmst du alte Kontrollpunkte. Prüfe die Reihenfolge und speichere die Hauptvorlage. Der PDF-Ablageordner, Rundgangsarten und Zusatzspalten stehen unter **Vorlageneinstellungen**.
+Über **Punkte aus einer bisherigen Vorlage kopieren** übernimmst du alte Kontrollpunkte. Prüfe die Reihenfolge und speichere die Hauptvorlage. **Ablageordner für PDFs** steht direkt unter der Tabelle.
 
 Bisherige Zusatz- und PDF-Vorlagen lassen sich im Vorlagenmenü auswählen und mit **Vorlage löschen** nach Bestätigung entfernen. Mit **Zentrale Vorlage leeren** kannst du die Punkte der Hauptvorlage aus dem Entwurf entfernen und die Änderung speichern. Archivierte Rundgänge und PDFs bleiben verfügbar.
 
