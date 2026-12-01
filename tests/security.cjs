@@ -240,44 +240,56 @@ let scanner;
       .status,
     413,
   );
-  const videoAttachments = [];
+  const mediaAttachments = [];
+  const mediaTypes = [
+    ["qt  ", "mov", "video/quicktime"],
+    ["mp42", "mp4", "video/mp4"],
+    ["heic", "heic", "image/heic"],
+    ["mif1", "heif", "image/heif"],
+    ["avif", "avif", "image/avif"],
+  ];
   for (let index = 0; index < 11; index++) {
-    const id = "logbook-video-" + index;
-    const video = Buffer.alloc(12000);
-    video.writeUInt32BE(16);
-    video.write("ftyp" + (index === 0 ? "qt  " : "mp42"), 4, "ascii");
+    const id = "logbook-media-" + index;
+    const [brand, extension] = mediaTypes[index] || mediaTypes[1];
+    const media = Buffer.alloc(12000);
+    media.writeUInt32BE(16);
+    media.write("ftyp" + brand, 4, "ascii");
     const upload = await call(
       "/api/files/" + id + "?logbook=1",
       "PUT",
-      video,
+      media,
       member,
     );
     assert.equal(upload.status, 200, upload.value.error);
-    videoAttachments.push({ id, name: id + (index === 0 ? ".mov" : ".mp4") });
+    mediaAttachments.push({ id, name: id + "." + extension });
   }
   snapshot = (await call("/api/state", "GET", undefined, member)).value;
   snapshot.data.entries.find((e) => e.id === "seed-1").attachments =
-    videoAttachments;
+    mediaAttachments;
   const tooMany = await call("/api/state", "PUT", snapshot, member);
   assert.equal(tooMany.status, 413);
   assert.match(tooMany.value.error, /10 Anhänge/);
 
-  videoAttachments.pop();
+  mediaAttachments.pop();
   const sizeFixture = new DatabaseSync(path.join(root, "cockpit.sqlite"));
   const setSize = sizeFixture.prepare("UPDATE uploads SET size=? WHERE id=?");
-  setSize.run(2_000_000_000 - 9 * 12000 + 1, videoAttachments[0].id);
+  setSize.run(2_000_000_000 - 9 * 12000 + 1, mediaAttachments[0].id);
   const tooLarge = await call("/api/state", "PUT", snapshot, member);
   assert.equal(tooLarge.status, 413);
   assert.match(tooLarge.value.error, /2 GB/);
-  setSize.run(2_000_000_000 - 9 * 12000, videoAttachments[0].id);
+  setSize.run(2_000_000_000 - 9 * 12000, mediaAttachments[0].id);
   const atLimit = await call("/api/state", "PUT", snapshot, member);
   assert.equal(atLimit.status, 200, atLimit.value.error);
-  const storedVideos = atLimit.value.data.entries.find(
+  const storedMedia = atLimit.value.data.entries.find(
     (e) => e.id === "seed-1",
   ).attachments;
-  assert.equal(storedVideos[0].mimeType, "video/quicktime");
-  assert.equal(storedVideos[1].mimeType, "video/mp4");
-  setSize.run(12000, videoAttachments[0].id);
+  assert.deepEqual(
+    storedMedia
+      .slice(0, mediaTypes.length)
+      .map((attachment) => attachment.mimeType),
+    mediaTypes.map(([, , mimeType]) => mimeType),
+  );
+  setSize.run(12000, mediaAttachments[0].id);
   sizeFixture.close();
 
   assert.equal(

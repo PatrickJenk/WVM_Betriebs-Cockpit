@@ -159,6 +159,10 @@ let server;
     (await ok("contacts", "GET", undefined, "member")).contacts[0].name,
     c.name,
   );
+  assert.deepEqual(
+    await ok("contacts/", "GET", undefined, "member"),
+    await ok("contacts", "GET", undefined, "member"),
+  );
   assert.equal((await call("contacts/test", "PUT", c)).status, 409);
   assert.equal(
     (await call("contacts/invalid", "PUT", { ...c, email: "invalid" })).status,

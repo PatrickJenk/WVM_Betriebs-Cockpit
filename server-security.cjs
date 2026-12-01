@@ -279,6 +279,21 @@ function sniff(bytes) {
     return "image/png";
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)
     return "image/jpeg";
+  if (
+    bytes.subarray(0, 4).equals(Buffer.from([73, 73, 42, 0])) ||
+    bytes.subarray(0, 4).equals(Buffer.from([77, 77, 0, 42]))
+  )
+    return "image/tiff";
+  if (bytes.length >= 26 && bytes.toString("latin1", 0, 2) === "BM") {
+    const pixelOffset = bytes.readUInt32LE(10);
+    const headerSize = bytes.readUInt32LE(14);
+    if (
+      [12, 40, 52, 56, 64, 108, 124].includes(headerSize) &&
+      pixelOffset >= 14 + headerSize &&
+      pixelOffset < bytes.readUInt32LE(2)
+    )
+      return "image/bmp";
+  }
   if (/^GIF8[79]a/.test(bytes.subarray(0, 6).toString())) return "image/gif";
   if (
     bytes.subarray(0, 4).toString() === "RIFF" &&
@@ -295,10 +310,26 @@ function sniff(bytes) {
     return "application/octet-stream";
   if (bytes[0] === 77 && bytes[1] === 90)
     throw error("Ausführbare Dateien sind nicht erlaubt.", 415);
-  if (bytes.length >= 16 && bytes.toString("ascii", 4, 8) === "ftyp") {
+  if (bytes.length >= 16 && bytes.toString("latin1", 4, 8) === "ftyp") {
     const size = bytes.readUInt32BE(0);
     if (size >= 16 && size <= bytes.length && size % 4 === 0) {
       const brand = bytes.toString("latin1", 8, 12);
+      const heicBrands = ["heic", "heix", "heim", "heis"];
+      const heicSequenceBrands = ["hevc", "hevx", "hevm", "hevs"];
+      if (heicBrands.includes(brand)) return "image/heic";
+      if (heicSequenceBrands.includes(brand)) return "image/heic-sequence";
+      if (brand === "avif" || brand === "avis") return "image/avif";
+      if (brand === "mif1" || brand === "msf1") {
+        const compatibleBrands =
+          bytes.toString("latin1", 16, size).match(/.{4}/gs) || [];
+        if (compatibleBrands.some((id) => id === "avif" || id === "avis"))
+          return "image/avif";
+        if (compatibleBrands.some((id) => heicSequenceBrands.includes(id)))
+          return "image/heic-sequence";
+        if (compatibleBrands.some((id) => heicBrands.includes(id)))
+          return "image/heic";
+        return brand === "msf1" ? "image/heif-sequence" : "image/heif";
+      }
       if (brand === "qt  ") return "video/quicktime";
       if (
         [

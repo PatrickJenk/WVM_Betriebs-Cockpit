@@ -859,7 +859,10 @@ async function api(req, res, { body, json }) {
     json(res, 200, { ok: true });
     return true;
   }
-  if (url === "/api/contacts" && req.method === "GET") {
+  if (
+    req.method === "GET" &&
+    (url === "/api/contacts" || url === "/api/contacts/")
+  ) {
     json(res, 200, {
       contacts: db
         .prepare("SELECT json,version FROM contacts")
