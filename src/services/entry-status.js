@@ -13,6 +13,9 @@ export function isOverdue(entry, now = new Date()) {
 }
 import { isAdministrator } from "../auth/roles.js";
 
+export const logbookAttachmentCount = 10;
+export const logbookAttachmentBytes = 2_000_000_000;
+
 export const roundActivities = [
   "Kontrollrundgang",
   "Kontrollrundgang mit Ascheleerung",

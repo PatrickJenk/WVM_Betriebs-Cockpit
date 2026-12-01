@@ -9,6 +9,8 @@ const { isAdministrator: admin } = require("./src/auth/roles.js");
 const {
   canCorrectEntryTime,
   canDeleteEntry,
+  logbookAttachmentBytes,
+  logbookAttachmentCount,
   roundActivities,
 } = require("./src/services/entry-status.js");
 const {
@@ -1375,6 +1377,39 @@ module.exports = async function api(req, res) {
             a.mimeType = uploaded.mime;
             a.fileSize = uploaded.size;
           }
+          const attachments = entry.attachments || [];
+          const previousAttachments = old?.attachments || [];
+          if (
+            attachments.length > previousAttachments.length ||
+            attachments.some(
+              (file) => !previousAttachments.some(({ id }) => id === file.id),
+            )
+          ) {
+            if (attachments.length > logbookAttachmentCount)
+              throw security.error(
+                "Pro Logbucheintrag sind höchstens 10 Anhänge erlaubt.",
+                413,
+              );
+            const totalBytes = attachments.reduce((sum, file) => {
+              const previous = previousAttachments.find(
+                ({ id }) => id === file.id,
+              );
+              const size =
+                security.upload(file.id)?.size ??
+                fs.statSync(security.filePath(file.id), {
+                  throwIfNoEntry: false,
+                })?.size ??
+                previous?.fileSize ??
+                previous?.size ??
+                0;
+              return sum + size;
+            }, 0);
+            if (totalBytes > logbookAttachmentBytes)
+              throw security.error(
+                "Die Anhänge eines Logbucheintrags dürfen zusammen höchstens 2 GB gross sein.",
+                413,
+              );
+          }
           if (old) {
             const prev = { ...old },
               candidate = { ...entry };
@@ -1641,7 +1676,16 @@ module.exports = async function api(req, res) {
             Error("Nur Besitzer oder Admin darf die Datei übertragen."),
             { status: 403 },
           );
-        await security.storeUpload(req, id, user);
+        const logbookUpload =
+          !doc &&
+          new URL(req.url, "http://localhost").searchParams.get("logbook") ===
+            "1";
+        await security.storeUpload(
+          req,
+          id,
+          user,
+          logbookUpload ? logbookAttachmentBytes : undefined,
+        );
         json(res, 200, { ok: true });
         return true;
       }

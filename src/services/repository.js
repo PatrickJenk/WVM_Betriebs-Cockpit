@@ -348,17 +348,27 @@ async function legacyFile(id) {
     return null;
   }
 }
-export async function putFile(id, file) {
-  const response = await fetch("/api/files/" + id, {
-    method: "PUT",
-    headers: authHeaders(),
-    body: file,
-  });
-  if (!response.ok)
+export async function putFile(id, file, { logbook = false } = {}) {
+  const response = await fetch(
+    "/api/files/" + id + (logbook ? "?logbook=1" : ""),
+    {
+      method: "PUT",
+      headers: authHeaders(),
+      body: file,
+    },
+  );
+  if (!response.ok) {
+    const result = await response.json().catch(() => null);
     throw Object.assign(
-      Error((await response.json()).error || "Upload fehlgeschlagen."),
+      Error(
+        result?.error ||
+          (response.status === 413
+            ? "Die Datei überschreitet das Upload-Limit des Servers."
+            : "Upload fehlgeschlagen."),
+      ),
       { status: response.status },
     );
+  }
 }
 export async function getFile(id) {
   const response = await fetch("/api/files/" + id, {

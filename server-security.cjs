@@ -295,6 +295,27 @@ function sniff(bytes) {
     return "application/octet-stream";
   if (bytes[0] === 77 && bytes[1] === 90)
     throw error("Ausführbare Dateien sind nicht erlaubt.", 415);
+  if (bytes.length >= 16 && bytes.toString("ascii", 4, 8) === "ftyp") {
+    const size = bytes.readUInt32BE(0);
+    if (size >= 16 && size <= bytes.length && size % 4 === 0) {
+      const brand = bytes.toString("latin1", 8, 12);
+      if (brand === "qt  ") return "video/quicktime";
+      if (
+        [
+          "isom",
+          "iso2",
+          "iso4",
+          "iso5",
+          "iso6",
+          "mp41",
+          "mp42",
+          "avc1",
+          "M4V ",
+        ].includes(brand)
+      )
+        return "video/mp4";
+    }
+  }
   const text = bytes.toString("utf8");
   if (
     /<\s*(?:!doctype|html|svg|script|iframe|body)/i.test(text) ||
@@ -302,12 +323,12 @@ function sniff(bytes) {
     text.includes("\uFFFD")
   )
     throw error(
-      "Dateiformat nicht erlaubt. PDF, Bilder oder Office-Dokument verwenden.",
+      "Dateiformat nicht erlaubt. PDF, Bilder, MP4, MOV oder Office-Dokument verwenden.",
       415,
     );
   return "text/plain";
 }
-async function storeUpload(req, id, user) {
+async function storeUpload(req, id, user, maxBytes) {
   const file = filePath(id),
     existing = upload(id);
   if (
@@ -320,7 +341,8 @@ async function storeUpload(req, id, user) {
     req.resume();
     return;
   }
-  const max = Number(process.env.COCKPIT_MAX_FILE_MB || 60) * 1024 * 1024;
+  const max =
+    maxBytes ?? Number(process.env.COCKPIT_MAX_FILE_MB || 60) * 1024 * 1024;
   const total =
     Number(process.env.COCKPIT_TOTAL_QUOTA_MB || 102400) * 1024 * 1024;
   const quota =
@@ -359,12 +381,21 @@ async function storeUpload(req, id, user) {
     );
   });
   const temporary = file + ".upload-" + crypto.randomBytes(8).toString("hex");
+  let renewAt = Date.now() + 60000;
   let handle;
   let size = 0,
     head = Buffer.alloc(0);
   try {
     handle = await fs.promises.open(temporary, "wx", 0o600);
     for await (const part of req) {
+      const now = Date.now();
+      if (now >= renewAt) {
+        db.prepare("UPDATE upload_jobs SET expires=? WHERE id=?").run(
+          now + 180000,
+          id,
+        );
+        renewAt = now + 60000;
+      }
       size += part.length;
       if (size > max)
         throw error(
@@ -373,7 +404,7 @@ async function storeUpload(req, id, user) {
         );
       if (head.length < 8192)
         head = Buffer.concat([head, part]).subarray(0, 8192);
-      await handle.write(part);
+      await handle.writeFile(part);
     }
     await handle.close();
     if (!size) throw error("Leere Datei.");

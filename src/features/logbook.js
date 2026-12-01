@@ -10,6 +10,8 @@ import {
   archived as archivedEntry,
   canCorrectEntryTime,
   canDeleteEntry,
+  logbookAttachmentBytes,
+  logbookAttachmentCount,
   roundActivities,
 } from "../services/entry-status.js";
 // Logbuch: Filter, Tabelle, Formular und Eintragsdetails.
@@ -523,7 +525,7 @@ export function createLogbook(context) {
                 .map((s) => [s.id, s.name]),
               sid,
             )}</select></label>${dateField}<label class="full">Anlage<select name="plantId" required ${sid ? "" : "disabled"}><option value="">Bitte Anlage wählen</option>${plantOptions(sid)}</select></label><label class="full">Titel / Kurzbeschreibung<input name="title" required maxlength="300" value="${esc(entry?.title || "")}"></label>`
-      }<label class="full">Tätigkeit<select name="activity"><option value="">Keine Tätigkeit ausgewählt</option>${options(roundActivities, entry?.activity)}</select></label><label class="full">${!editableFields ? "Beschreibung ergänzen" : "Beschreibung"}<span class="mentions-info">@Name schreiben, um Personen zu markieren.</span><textarea name="description" rows="4" ${editableFields ? "required" : ""} placeholder="${entry ? "Neue Feststellungen oder Arbeiten ergänzen …" : "Feststellungen, Arbeiten und Messwerte dokumentieren …"}">${fullEdit ? esc(entry.description) : ""}</textarea></label>${`<label class="full">Status<select name="status">${options(["Erledigt", "Pendenz", "In Bearbeitung"], entry?.status || "Erledigt")}</select></label>${!editableFields ? "" : `<div class="full form-grid pending-fields"><label>Fälligkeitsdatum (optional)<input name="dueDate" type="date" value="${esc(entry?.dueDate || "")}"></label><label class="full">Notiz / nächste Schritte<textarea name="nextSteps" rows="3">${esc(entry?.nextSteps || "")}</textarea></label></div>`}`}<label class="full">Dateien oder Bilder (optional)<input name="files" type="file" multiple></label>${fullEdit && entry.attachments?.length ? `<fieldset class="full"><legend>Bestehende Anhänge entfernen</legend>${entry.attachments.map((file) => `<label class="check-label"><input type="checkbox" data-remove-attachment value="${esc(file.id)}"> ${esc(file.name)}</label>`).join("")}</fieldset>` : ""}</div><p class="form-info">${fullEdit ? "Die ursprüngliche Erfassungszeit und die Urheberschaft bleiben erhalten." : entry ? "Bestehende Angaben bleiben erhalten. Beschreibung und Dateien werden hinzugefügt." : "Ereignisdatum und Uhrzeit können für nachträgliche Einträge angepasst werden."}</p><p id="form-error" role="alert"></p></div><div class="modal-footer"><button type="button" class="secondary cancel">Abbrechen</button><button class="primary" type="submit">${fullEdit ? "Änderungen speichern" : entry ? "Ergänzung speichern" : "Eintrag speichern"}</button></div></form>`,
+      }<label class="full">Tätigkeit<select name="activity"><option value="">Keine Tätigkeit ausgewählt</option>${options(roundActivities, entry?.activity)}</select></label><label class="full">${!editableFields ? "Beschreibung ergänzen" : "Beschreibung"}<span class="mentions-info">@Name schreiben, um Personen zu markieren.</span><textarea name="description" rows="4" ${editableFields ? "required" : ""} placeholder="${entry ? "Neue Feststellungen oder Arbeiten ergänzen …" : "Feststellungen, Arbeiten und Messwerte dokumentieren …"}">${fullEdit ? esc(entry.description) : ""}</textarea></label>${`<label class="full">Status<select name="status">${options(["Erledigt", "Pendenz", "In Bearbeitung"], entry?.status || "Erledigt")}</select></label>${!editableFields ? "" : `<div class="full form-grid pending-fields"><label>Fälligkeitsdatum (optional)<input name="dueDate" type="date" value="${esc(entry?.dueDate || "")}"></label><label class="full">Notiz / nächste Schritte<textarea name="nextSteps" rows="3">${esc(entry?.nextSteps || "")}</textarea></label></div>`}`}<label class="full">Anhänge (optional, bis zu 10 Dateien und insgesamt 2 GB)<input name="files" type="file" multiple></label>${fullEdit && entry.attachments?.length ? `<fieldset class="full"><legend>Bestehende Anhänge entfernen</legend>${entry.attachments.map((file) => `<label class="check-label"><input type="checkbox" data-remove-attachment value="${esc(file.id)}"> ${esc(file.name)}</label>`).join("")}</fieldset>` : ""}</div><p class="form-info">${fullEdit ? "Die ursprüngliche Erfassungszeit und die Urheberschaft bleiben erhalten." : entry ? "Bestehende Angaben bleiben erhalten. Beschreibung und Dateien werden hinzugefügt." : "Ereignisdatum und Uhrzeit können für nachträgliche Einträge angepasst werden."}</p><p id="form-error" role="alert"></p></div><div class="modal-footer"><button type="button" class="secondary cancel">Abbrechen</button><button class="primary" type="submit">${fullEdit ? "Änderungen speichern" : entry ? "Ergänzung speichern" : "Eintrag speichern"}</button></div></form>`,
     );
     const form = $("#entry-form"),
       fields = form.elements;
@@ -683,6 +685,8 @@ export function createLogbook(context) {
       }
       const button = form.querySelector("[type=submit]");
       button.disabled = true;
+      const uploaded = [];
+      let committed = false;
       try {
         context.checkSession?.();
         const removed = new Set(
@@ -694,9 +698,26 @@ export function createLogbook(context) {
         const attachments = (entry?.attachments || []).filter(
           (file) => !removed.has(file.id),
         );
+        if (files.length) {
+          if (attachments.length + files.length > logbookAttachmentCount) {
+            $("#form-error").textContent =
+              "Pro Logbucheintrag sind höchstens 10 Anhänge erlaubt.";
+            return;
+          }
+          const totalBytes = [...attachments, ...files].reduce(
+            (sum, file) => sum + (file.fileSize ?? file.size ?? 0),
+            0,
+          );
+          if (totalBytes > logbookAttachmentBytes) {
+            $("#form-error").textContent =
+              "Die Anhänge eines Logbucheintrags dürfen zusammen höchstens 2 GB gross sein.";
+            return;
+          }
+        }
         for (const file of files) {
           const fid = uuid();
-          await putFile(fid, file);
+          await putFile(fid, file, { logbook: true });
+          uploaded.push(fid);
           attachments.push({
             id: fid,
             name: file.name,
@@ -796,9 +817,9 @@ export function createLogbook(context) {
           : [next, ...data.entries];
         if (!save()) {
           data.entries = old;
-          button.disabled = false;
           return;
         }
+        committed = true;
         saved.clear();
         modal.close();
         shell();
@@ -808,12 +829,18 @@ export function createLogbook(context) {
             : "Logbucheintrag gespeichert.",
         );
       } catch (error) {
-        $("#form-error").textContent =
-          error.status === 401
-            ? error.message
-            : "Speichern nicht möglich. Bitte Serververbindung prüfen.";
+        $("#form-error").textContent = error.status
+          ? error.message
+          : "Speichern nicht möglich. Bitte Serververbindung prüfen.";
         context.recoverSession?.(error);
-        button.disabled = false;
+      } finally {
+        if (!committed) {
+          if (context.deleteFile)
+            await Promise.allSettled(
+              uploaded.map((id) => context.deleteFile(id)),
+            );
+          button.disabled = false;
+        }
       }
     };
   }
