@@ -1334,6 +1334,50 @@ module.exports = async function api(req, res) {
           const old = before.entries.find((e) => e.id === entry.id);
           if (old?.controlRoundPending) continue;
           if (old && !admin(user) && security.archived(old)) continue;
+          const followUp = entry.followUp;
+          delete entry.followUp;
+          if (old?.followUps) entry.followUps = old.followUps;
+          else delete entry.followUps;
+          if (followUp !== undefined) {
+            if (
+              !old ||
+              !followUp ||
+              typeof followUp.note !== "string" ||
+              typeof followUp.steps !== "string" ||
+              followUp.note.length > 10000 ||
+              followUp.steps.length > 10000 ||
+              [
+                "description",
+                "title",
+                "siteId",
+                "plantId",
+                "occurredAt",
+                "activity",
+              ].some((key) => entry[key] !== old[key]) ||
+              (old.attachments || []).some(
+                (file) =>
+                  !(entry.attachments || []).some((candidate) =>
+                    isDeepStrictEqual(file, candidate),
+                  ),
+              )
+            )
+              throw security.error("Ungültige Ergänzung zum Logbucheintrag.");
+            const steps = followUp.steps.trim();
+            entry.nextSteps = steps || old.nextSteps;
+            entry.followUps = [
+              ...(old.followUps || []),
+              {
+                at: new Date().toISOString(),
+                author: user.name,
+                note: followUp.note.trim(),
+                steps,
+                dueDate: entry.dueDate || "",
+                previousDueDate: old.dueDate || "",
+                previousSteps: old.nextSteps || "",
+                status: entry.status,
+              },
+            ];
+          }
           if (
             entry.activity !== old?.activity &&
             entry.activity !== "" &&
@@ -1361,7 +1405,9 @@ module.exports = async function api(req, res) {
             entry.occurredAt = new Date(value).toISOString();
           }
           const mentions = findMentions(
-            [entry.description, entry.nextSteps].filter(Boolean).join("\n"),
+            [entry.description, entry.nextSteps, followUp?.note]
+              .filter(Boolean)
+              .join("\n"),
             before.users,
           );
           entry.mentions = [
@@ -1420,7 +1466,12 @@ module.exports = async function api(req, res) {
               "createdByName",
               "createdCompany",
               ...(!admin(user)
-                ? ["siteId", "plantId", "title", "nextSteps"]
+                ? [
+                    "siteId",
+                    "plantId",
+                    "title",
+                    ...(followUp ? [] : ["nextSteps"]),
+                  ]
                 : []),
             ]) {
               if (JSON.stringify(entry[field]) !== JSON.stringify(old[field]))
@@ -1461,7 +1512,7 @@ module.exports = async function api(req, res) {
             if (entry.status !== "Erledigt") entry.completedAt = null;
             else if (!completion)
               entry.completedAt = old.completedAt || old.updatedAt;
-            if (entry.status === "Erledigt") entry.dueDate = "";
+            if (completion && !entry.dueDate) entry.dueDate = old.dueDate || "";
             if (
               !admin(user) &&
               !String(entry.description || "").startsWith(

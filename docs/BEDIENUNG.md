@@ -4,6 +4,10 @@
 
 Das Dashboard führt zu den offenen, überfälligen und diese Woche erfassten Arbeiten. Im Logbuch lassen sich Einträge nach Standort, Anlage, Status, Tätigkeit, Ersteller, Zuständigkeit und Zeitraum filtern. Über **Archiv öffnen** erreichst du erledigte Einträge. Ein neuer Eintrag kann auf ein früheres Ereignisdatum gesetzt und einer Person zugewiesen werden. Weitere Empfänger können in Kopie aufgenommen werden.
 
+Das Logbuch zeigt Ereignisdatum und Fälligkeit in eigenen Spalten. Mit **Eintrag ergänzen** kannst du weitere Feststellungen, nächste Schritte und eine neue Fälligkeit hinzufügen. Die ursprüngliche Beschreibung bleibt erhalten. Frühere Schritte und Termine stehen in den datierten Ergänzungen.
+
+Unter **Kalender** direkt unter **Dashboard** stehen die fälligen Einträge am eingetragenen Datum. Marzili, Mösli und Buchsee haben je eine Farbe. Ein Klick auf den Titel öffnet den Eintrag. Die Wahl zwischen Wochen-, Monats- und Jahresansicht wird pro Benutzerkonto im Browser gespeichert.
+
 **Dokumentationen** enthält hochgeladene verbundübergreifende Anleitungen und Unterlagen. **Betriebspersonal** enthält das Kontaktverzeichnis. Die Pflege der Kontakte ist Aufgabe von Konten mit Leitung. Unter **Wärmeverbünde** öffnest du den Verbund und danach die Heizzentrale oder Unterstation.
 
 ## Kontrollrundgänge
@@ -12,6 +16,8 @@ Das Dashboard führt zu den offenen, überfälligen und diese Woche erfassten Ar
 2. Eine Rundgangsart auswählen, sofern die Heizzentrale sie abfragt. Das Cockpit übernimmt die kontrollierende Person aus der Anmeldung und erfasst Datum und Uhrzeit beim Öffnen des Rundgangs. Diese Angaben sind schreibgeschützt.
 3. Für jeden Punkt **Ja** oder **Nein** ankreuzen. Die Bemerkung pro Punkt und die allgemeinen Bemerkungen sind freiwillig.
 4. Mit **Kontrollblatt speichern** abschliessen. Das PDF liegt im festgelegten Ordner unter **Dokumente**. Dort kannst du es öffnen oder herunterladen.
+
+Im PDF stehen Kontrollpunkt, Prüfintervall, Messwert, Erledigt? mit Ja und Nein sowie Bemerkung. Die zusätzlichen Spalten werden anhand der Vorlage angezeigt.
 
 Ist **Ascheentleerung in dieser Heizzentrale abfragen** aktiviert, wähle im Rundgang **Ascheentleerung → Ja** oder **Nein**. Bei **Ja** erscheinen eingerichtete Zusatzaufgaben in ihrem Anlagenbereich. Die Auswahl steht auch im PDF.
 

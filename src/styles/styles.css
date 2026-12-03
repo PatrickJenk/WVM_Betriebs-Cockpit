@@ -2947,3 +2947,119 @@ textarea {
   align-items: start;
   margin-bottom: 0.75rem;
 }
+.calendar-toolbar,
+.calendar-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+.calendar-toolbar {
+  justify-content: space-between;
+}
+.calendar-toolbar > div {
+  display: flex;
+  gap: 0.35rem;
+}
+.calendar-toolbar h2 {
+  margin: 0;
+}
+.calendar-toolbar [aria-pressed="true"] {
+  background: #163953;
+  color: white;
+}
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-top: 1px solid #d8e2e9;
+  border-left: 1px solid #d8e2e9;
+}
+.calendar-weekday,
+.calendar-day {
+  border-right: 1px solid #d8e2e9;
+  border-bottom: 1px solid #d8e2e9;
+  padding: 0.35rem;
+  min-width: 0;
+}
+.calendar-weekday,
+.calendar-outside {
+  background: #f4f7fa;
+  color: #57697b;
+}
+.calendar-day {
+  min-height: 5rem;
+}
+.calendar-day time {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-weight: 700;
+}
+.calendar-day time[aria-current="date"] {
+  color: #12607c;
+  text-decoration: underline;
+}
+.calendar-day-name {
+  display: none;
+}
+.calendar-week .calendar-day-name {
+  display: inline;
+}
+.calendar-entry {
+  display: block;
+  width: 100%;
+  margin: 0 0 0.3rem;
+  padding: 0.25rem 0.35rem;
+  text-align: left;
+  background: #edf1f5;
+  color: #183449;
+  border: 0;
+  border-left: 3px solid currentColor;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.calendar-entry small,
+.calendar-entry-network {
+  display: block;
+  font-size: 0.72rem;
+}
+.calendar-legend .calendar-entry {
+  width: auto;
+  margin: 0;
+}
+.calendar-marzili {
+  color: #174974;
+  background: #e3effa;
+}
+.calendar-moesli {
+  color: #22624b;
+  background: #e2f3ea;
+}
+.calendar-buchsee {
+  color: #783f16;
+  background: #f9ecdf;
+}
+.calendar-year {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 455px), 1fr));
+  gap: 1rem;
+}
+.entry-followups > li {
+  padding-block: 0.6rem;
+  border-bottom: 1px solid #d8e2e9;
+}
+@media (max-width: 650px) {
+  .calendar-week {
+    grid-template-columns: 1fr;
+  }
+  .calendar-entry-network {
+    display: none;
+  }
+  .calendar-day,
+  .calendar-weekday {
+    padding: 0.2rem;
+  }
+  .calendar-entry {
+    font-size: 0.74rem;
+  }
+}

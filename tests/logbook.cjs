@@ -225,6 +225,51 @@ const assert = require("node:assert/strict");
   );
   document.querySelector("#entry-form .cancel").click();
   assert.equal(storedDrafts.size, 0);
+  const { createLogbookCalendar } =
+    await import("../src/features/logbook-calendar.js");
+  const calendarStorage = new Map();
+  global.localStorage = {
+    getItem: (key) => calendarStorage.get(key),
+    setItem: (key, value) => calendarStorage.set(key, value),
+  };
+  const calendar = createLogbookCalendar({
+    data: {
+      entries: [
+        {
+          id: "check",
+          dueDate: "2027-01-01",
+          title: "Pumpentausch",
+          activity: "Störung",
+          siteId: "m",
+        },
+        { id: "undated", title: "Ohne Fälligkeit", siteId: "m" },
+      ],
+    },
+    user: { id: "person" },
+    today: () => "2026-12-31",
+    site: () => ({ heatNetworkId: "moesli" }),
+    network: (id) => ({ id, name: id === "moesli" ? "Mösli" : id }),
+    isVisible: () => true,
+    esc: String,
+  });
+  const container = document.querySelector("#entry-test");
+  let opened;
+  const renderCalendar = () => {
+    container.innerHTML = calendar.calendarView();
+    calendar.bindCalendar(container, renderCalendar, (id) => {
+      opened = id;
+    });
+  };
+  renderCalendar();
+  assert.doesNotMatch(container.textContent, /Pumpentausch|Ohne Fälligkeit/);
+  container.querySelector('[data-calendar-view="week"]').click();
+  assert.match(container.textContent, /Pumpentausch/);
+  container.querySelector('[data-calendar-entry="check"]').click();
+  assert.equal(opened, "check");
+  container.querySelector('[data-calendar-view="year"]').click();
+  container.querySelector('[data-calendar-move="1"]').click();
+  assert.match(container.textContent, /Pumpentausch/);
+  assert.equal(calendarStorage.get("cockpit-calendar-view:person"), "year");
   console.log(
     "Passed: dependent network/site/plants, activity selection, timestamp correction and append-only description.",
   );

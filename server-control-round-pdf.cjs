@@ -53,7 +53,26 @@ function wrap(doc, text, width) {
 
 function renderRoundPdf(run, logo) {
   return new Promise((resolve, reject) => {
-    const extraColumns = run.startedAt ? run.columns || [] : [];
+    const extraColumns = (run.startedAt ? run.columns || [] : []).flatMap(
+      (label, index) => {
+        if (/^wann\s*[:?]?$/i.test(label.trim())) return [];
+        const measurement =
+          /^(?:messwert\s*\/\s*eingabe|eingabe\s*\/\s*messwert|messwert)$/i.test(
+            label.trim(),
+          );
+        return [
+          {
+            label: measurement ? "Messwert" : label,
+            index,
+            width: measurement
+              ? 76
+              : /^prüfintervall$/i.test(label.trim())
+                ? 89
+                : 69,
+          },
+        ];
+      },
+    );
     const doc = new PDFDocument({
       size: "A4",
       layout: extraColumns.length ? "landscape" : "portrait",
@@ -66,15 +85,16 @@ function renderRoundPdf(run, logo) {
     doc.once("end", () => resolve(Buffer.concat(streams)));
     doc.once("error", reject);
     const tableWidth = doc.page.width - 2 * margin;
+    const available =
+      tableWidth -
+      85 -
+      extraColumns.reduce((sum, column) => sum + column.width, 0);
     const columns = extraColumns.length
       ? [
-          { ...choiceColumns[0], width: 180 },
-          ...extraColumns.map((label) => ({
-            label,
-            width: (tableWidth - 435) / extraColumns.length,
-          })),
+          { ...choiceColumns[0], width: available * 0.51 },
+          ...extraColumns,
           ...choiceColumns.slice(1, 3),
-          { ...choiceColumns[3], width: 170 },
+          { ...choiceColumns[3], width: available * 0.49 },
         ]
       : run.startedAt
         ? choiceColumns
@@ -103,13 +123,23 @@ function renderRoundPdf(run, logo) {
         wrap(doc, col.label, col.width - 2 * padding),
       );
       const height = Math.max(
-        25,
+        run.startedAt ? 42 : 25,
         11 + Math.max(...labels.map((lines) => lines.length)) * lineHeight,
       );
       doc.rect(margin, y, tableWidth, height).fill(colors.ink);
       doc.fillColor("#ffffff");
       let x = margin;
       for (const [index, col] of columns.entries()) {
+        if (col.choice === "yes") {
+          const caption = "Erledigt?";
+          const span = col.width + columns[index + 1].width;
+          text(caption, x + (span - doc.widthOfString(caption)) / 2, y + 6);
+          doc
+            .moveTo(x + 5, y + 20)
+            .lineTo(x + span - 5, y + 20)
+            .lineWidth(0.5)
+            .stroke("#cbdbe5");
+        }
         labels[index].forEach((line, row) =>
           text(
             line,
@@ -117,7 +147,7 @@ function renderRoundPdf(run, logo) {
               (col.choice
                 ? (col.width - doc.widthOfString(line)) / 2
                 : padding),
-            y + 7 + row * lineHeight,
+            y + (col.choice ? 24 : 7) + row * lineHeight,
           ),
         );
         x += col.width;
@@ -211,7 +241,7 @@ function renderRoundPdf(run, logo) {
             item.measurementDescription
               ? item.point + "\n" + item.measurementDescription
               : item.point,
-            ...extraColumns.map((_, col) => item.cells?.[col] || ""),
+            ...extraColumns.map(({ index }) => item.cells?.[index] || ""),
             "",
             "",
             item.comment || "-",
@@ -269,17 +299,19 @@ function renderRoundPdf(run, logo) {
         start = end;
       }
     }
-    y += 22;
-    if (y + 40 > bottom()) newPage();
-    doc.font("Helvetica-Bold").fontSize(12).fillColor(colors.ink);
-    text("Allgemeine Bemerkungen", margin, y);
-    y += 22;
-    doc.font("Helvetica").fontSize(textSize);
-    for (const line of wrap(doc, run.remarks || "-", tableWidth)) {
-      if (y + lineHeight > bottom()) newPage();
-      doc.font("Helvetica").fontSize(textSize).fillColor(colors.text);
-      text(line, margin, y);
-      y += lineHeight;
+    if (run.remarks?.trim()) {
+      y += 10;
+      if (y + 16 + lineHeight > bottom()) newPage();
+      doc.font("Helvetica-Bold").fontSize(12).fillColor(colors.ink);
+      text("Allgemeine Bemerkungen", margin, y);
+      y += 16;
+      doc.font("Helvetica").fontSize(textSize);
+      for (const line of wrap(doc, run.remarks, tableWidth)) {
+        if (y + lineHeight > bottom()) newPage();
+        doc.font("Helvetica").fontSize(textSize).fillColor(colors.text);
+        text(line, margin, y);
+        y += lineHeight;
+      }
     }
     const pages = doc.bufferedPageRange().count;
     for (let page = 0; page < pages; page++) {

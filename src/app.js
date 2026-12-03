@@ -199,6 +199,7 @@ function shell() {
   }
   const hash = location.hash;
   const documentation = hash === "#documentation";
+  const calendarActive = hash === "#calendar";
   const personnel = hash === "#personnel" || hash === "#contacts";
   const inLeadership = jourfix.active();
   const access =
@@ -209,6 +210,7 @@ function shell() {
   const dashboardActive =
     !current &&
     !documentation &&
+    !calendarActive &&
     !personnel &&
     !inLeadership &&
     !networkOverview;
@@ -217,13 +219,15 @@ function shell() {
   const pageTitle = inLeadership
     ? "Austausch EPC + WVM"
     : verbund?.name ||
-      (current
-        ? site(current).name
-        : documentation
-          ? "Dokumentationen"
-          : personnel
-            ? "Betriebspersonal"
-            : "Wärmeverbünde");
+      (calendarActive
+        ? "Kalender"
+        : current
+          ? site(current).name
+          : documentation
+            ? "Dokumentationen"
+            : personnel
+              ? "Betriebspersonal"
+              : "Wärmeverbünde");
   const activeNetwork =
     verbund?.id || (current && site(current)?.heatNetworkId);
   const profileRole = user.backupAdmin
@@ -232,7 +236,7 @@ function shell() {
       ? "Hauptadministrator"
       : user.role;
   $("#app").innerHTML =
-    `<aside class="sidebar"><a class="brand" href="#dashboard"><span class="partner-logos sidebar-logos"><img class="marzili" src="/assets/marzili-logo.png" alt="Wärmeverbund Marzili Bern AG"><span class="partner-cross" aria-hidden="true">×</span><img class="ewb" src="/assets/ewb-logo.png" alt="ewb"></span><span class="brand-title">Wärmeverbund<small>Betriebs Cockpit</small></span></a><div class="nav-label">BETRIEB</div><a href="#dashboard" class="nav-dashboard${dashboardActive ? ' active" aria-current="page' : ""}">${icon("grid")} Dashboard</a>${navLink("#documentation", "Dokumentationen", documentation, "folder")}${navLink("#personnel", "Betriebspersonal", personnel, "person")}<div class="nav-label">WÄRMEVERBÜNDE</div>${networks
+    `<aside class="sidebar"><a class="brand" href="#dashboard"><span class="partner-logos sidebar-logos"><img class="marzili" src="/assets/marzili-logo.png" alt="Wärmeverbund Marzili Bern AG"><span class="partner-cross" aria-hidden="true">×</span><img class="ewb" src="/assets/ewb-logo.png" alt="ewb"></span><span class="brand-title">Wärmeverbund<small>Betriebs Cockpit</small></span></a><div class="nav-label">BETRIEB</div><a href="#dashboard" class="nav-dashboard${dashboardActive ? ' active" aria-current="page' : ""}">${icon("grid")} Dashboard</a>${navLink("#calendar", "Kalender", calendarActive)}${navLink("#documentation", "Dokumentationen", documentation, "folder")}${navLink("#personnel", "Betriebspersonal", personnel, "person")}<div class="nav-label">WÄRMEVERBÜNDE</div>${networks
       .map((n) =>
         navLink(
           "#network/" + encodeURIComponent(n.id),
@@ -517,6 +521,12 @@ function render() {
     bindGeneral();
     return;
   }
+  if (location.hash === "#calendar") {
+    const content = $("#content");
+    content.innerHTML = calendarView();
+    bindCalendar(content, render, entryDetail);
+    return;
+  }
   if (location.hash === "#personnel" || location.hash === "#contacts") {
     collaboration.contacts();
     return;
@@ -709,6 +719,7 @@ const context = {
   plant,
   fmt,
   time,
+  today,
   overdue,
   open,
   options,
@@ -750,7 +761,14 @@ const { documentsView, bindDocs, generalView, bindGeneral, download } =
     site: (id) =>
       id === generalDocumentationId ? { name: "Dokumentationen" } : site(id),
   });
-const { logView, bindFilters, entryForm, entryDetail } = createLogbook({
+const {
+  logView,
+  bindFilters,
+  entryForm,
+  entryDetail,
+  calendarView,
+  bindCalendar,
+} = createLogbook({
   ...context,
   download,
   openControlRound: (entry) =>

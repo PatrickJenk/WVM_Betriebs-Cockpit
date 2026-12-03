@@ -164,6 +164,7 @@ async function call(url, method = "GET", payload, token) {
     title: "Demo Log",
     description: "Demo",
     nextSteps: "",
+    dueDate: "2027-01-12",
     status: "Pendenz",
     priority: "Mittel",
     occurredAt: new Date().toISOString(),
@@ -571,8 +572,15 @@ async function call(url, method = "GET", payload, token) {
   const roundPdf = openPdf(bytesPdf);
   const page = await (await roundPdf.promise).getPage(1);
   const pageText = (await page.getTextContent()).items.map((item) => item.str);
-  for (const label of [newForm.title, "Wann", "Heizraum", "Immer", "1,7 bar"])
+  for (const label of [
+    newForm.title,
+    "Erledigt?",
+    "Messwert",
+    "Heizraum",
+    "1,7 bar",
+  ])
     assert.ok(pageText.includes(label), label);
+  assert.ok(!pageText.includes("Wann") && !pageText.includes("Immer"));
   assert.ok(page.view[2] > page.view[3]);
   await roundPdf.destroy();
   assert.equal((await call(submitUrl, "POST", submission, member)).status, 200);
@@ -773,11 +781,37 @@ async function call(url, method = "GET", payload, token) {
     title: "Eigener Eintrag",
     description: "Prüfung",
     status: "Pendenz",
+    dueDate: "2027-01-02",
+    nextSteps: "Anlage kontrollieren",
   });
   assert.equal(
     (await call("/api/state", "PUT", memberSave, member)).status,
     200,
   );
+  const followUpState = await read(member);
+  const updatedTask = followUpState.data.entries.find(
+    ({ id }) => id === "member-own-entry",
+  );
+  updatedTask.dueDate = "2027-02-03";
+  updatedTask.followUp = {
+    note: "Ersatzteil bestellt.",
+    steps: "Ersatzteil einbauen",
+  };
+  const followUpResult = await call("/api/state", "PUT", followUpState, member);
+  assert.equal(
+    followUpResult.status,
+    200,
+    JSON.stringify(followUpResult.value),
+  );
+  const storedTask = followUpResult.value.data.entries.find(
+    ({ id }) => id === "member-own-entry",
+  );
+  assert.equal(storedTask.description, "Prüfung");
+  assert.equal(storedTask.nextSteps, "Ersatzteil einbauen");
+  assert.equal(storedTask.dueDate, "2027-02-03");
+  assert.equal(storedTask.followUps[0].note, "Ersatzteil bestellt.");
+  assert.equal(storedTask.followUps[0].previousDueDate, "2027-01-02");
+  assert.equal(storedTask.followUps[0].previousSteps, "Anlage kontrollieren");
   const memberDelete = await read(member);
   memberDelete.data.entries = memberDelete.data.entries.filter(
     (e) => e.id !== "member-own-entry",
@@ -871,6 +905,26 @@ async function call(url, method = "GET", payload, token) {
   await stop();
   await start();
   state = await read();
+  const { createLogbookCalendar } =
+    await import("../src/features/logbook-calendar.js");
+  const calendar = createLogbookCalendar({
+    data: state.data,
+    user: { id: state.accountId },
+    esc: String,
+    site: (id) => state.data.structure.sites.find((site) => site.id === id),
+    network: (id) =>
+      state.data.structure.networks.find((network) => network.id === id),
+    isVisible: () => true,
+    today: () => "2027-01-12",
+  });
+  assert.equal(
+    state.data.entries.find(({ id }) => id === "demo-entry").followUps,
+    undefined,
+  );
+  assert.match(
+    calendar.calendarView(),
+    /datetime="2027-01-12"[^]*?data-calendar-entry="demo-entry"[^]*?Demo Log/,
+  );
   assert.deepEqual(
     (await getConfig(selectedUrl)).form.effectivePoints,
     revisedWeekly.points,

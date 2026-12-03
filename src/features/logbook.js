@@ -1,5 +1,6 @@
 import { uuid } from "../services/ids.js";
 import { formDraft } from "../services/form-drafts.js";
+import { createLogbookCalendar } from "./logbook-calendar.js";
 import {
   findMentions,
   entryMentions,
@@ -291,10 +292,10 @@ export function createLogbook(context) {
   function table(rows) {
     let { current, filters, onlyOpen } = getState();
     return rows.length
-      ? `<div class="table-scroll"><table><thead><tr><th>DATUM / ZEIT</th>${!current ? "<th>WÄRMEVERBUND / STANDORT</th>" : ""}<th>ANLAGE / KURZBESCHREIBUNG</th><th>STATUS</th><th>ERSTELLER</th><th>ZU ERLEDIGEN DURCH</th><th></th></tr></thead><tbody>${rows
+      ? `<div class="table-scroll"><table><thead><tr><th>DATUM / ZEIT</th>${!current ? "<th>WÄRMEVERBUND / STANDORT</th>" : ""}<th>ANLAGE / KURZBESCHREIBUNG</th><th>FÄLLIGKEIT</th><th>STATUS</th><th>ERSTELLER</th><th>ZU ERLEDIGEN DURCH</th><th></th></tr></thead><tbody>${rows
           .map(
             (e) =>
-              `<tr><td><b>${fmt(e.occurredAt)}</b><small>${time(e.occurredAt)} Uhr</small></td>${!current ? `<td><b>${esc(network(site(e.siteId).heatNetworkId).name)}</b><small>${esc(site(e.siteId).name)}</small></td>` : ""}<td class="description"><small>${esc([plant(e.plantId), e.activity].filter(Boolean).join(" · "))}</small><button data-entry="${e.id}">${esc(e.title)}</button></td><td><div class="badges">${badges(e)}</div></td><td>${esc(author(e))}</td><td>${esc(
+              `<tr><td><b>${fmt(e.occurredAt)}</b><small>${time(e.occurredAt)} Uhr</small></td>${!current ? `<td><b>${esc(network(site(e.siteId).heatNetworkId).name)}</b><small>${esc(site(e.siteId).name)}</small></td>` : ""}<td class="description"><small>${esc([plant(e.plantId), e.activity].filter(Boolean).join(" · "))}</small><button data-entry="${e.id}">${esc(e.title)}</button></td><td>${e.dueDate ? esc(fmt(e.dueDate + "T12:00:00")) : "—"}</td><td><div class="badges">${badges(e)}</div></td><td>${esc(author(e))}</td><td>${esc(
                 assignees(e)
                   .map((u) => u.name)
                   .join(", ") || (e.controlRoundPending ? "@alle" : "—"),
@@ -474,7 +475,7 @@ export function createLogbook(context) {
     redraw();
     return redraw;
   }
-  function entryForm(id) {
+  function entryForm(id, appendOnly = false) {
     if (!user.id) return;
     const { current } = getState(),
       entry = data.entries.find((e) => e.id === id);
@@ -485,12 +486,17 @@ export function createLogbook(context) {
         (!isAdministrator(user) && archivedEntry(entry)))
     )
       return;
-    const fullEdit = !!entry && isAdministrator(user);
+    const fullEdit = !!entry && !appendOnly && isAdministrator(user);
     const editableFields = !entry || fullEdit;
-    const saved = formDraft(user.id, "logbook", id || current || "");
+    const saved = formDraft(
+      user.id,
+      "logbook",
+      (id || current || "") + (appendOnly ? ":append" : ""),
+    );
     const draft = saved.read();
     const openedAt = draft?.openedAt || new Date().toISOString();
-    const canEditDate = !entry || canCorrectEntryTime(user, entry);
+    const canEditDate =
+      !entry || (!appendOnly && canCorrectEntryTime(user, entry));
     const initialDate = localInput(entry?.occurredAt || openedAt);
     const dateField = `<label class="full">Ereignisdatum und Uhrzeit (Schweiz)<input name="occurredAt" type="datetime-local" required value="${esc(initialDate)}"></label>`;
     const sid = entry?.siteId || current || "";
@@ -510,7 +516,7 @@ export function createLogbook(context) {
       );
     };
     const fixed = entry
-      ? `<div class="entry-fixed full"><p><b>Wärmeverbund:</b> ${esc(network(nid).name)}<br><b>Standort:</b> ${esc(site(sid).name)}<br><b>Anlage:</b> ${esc(plant(entry.plantId))}${canEditDate ? "" : `<br><b>Datum / Uhrzeit:</b> ${fmt(entry.occurredAt)} ${time(entry.occurredAt)}`}<br><b>Titel:</b> ${esc(entry.title)}<br><b>Status:</b> ${esc(entry.status)}</p></div><div class="full"><h3>Bisherige Beschreibung</h3><p class="prewrap">${esc(entry.description)}</p></div>`
+      ? `<div class="entry-fixed full"><p><b>Wärmeverbund:</b> ${esc(network(nid).name)}<br><b>Standort:</b> ${esc(site(sid).name)}<br><b>Anlage:</b> ${esc(plant(entry.plantId))}${canEditDate ? "" : `<br><b>Datum / Uhrzeit:</b> ${fmt(entry.occurredAt)} ${time(entry.occurredAt)}`}<br><b>Titel:</b> ${esc(entry.title)}<br><b>Status:</b> ${esc(entry.status)}${entry.dueDate ? `<br><b>Fällig:</b> ${esc(fmt(entry.dueDate + "T12:00:00"))}` : ""}</p></div><div class="full"><h3>Bisherige Beschreibung</h3><p class="prewrap">${esc(entry.description)}</p>${entry.nextSteps ? `<h3>Bisherige nächste Schritte</h3><p class="prewrap">${esc(entry.nextSteps)}</p>` : ""}</div>`
       : "";
     show(
       `<form id="entry-form"><div class="modal-heading"><h2>${fullEdit ? "Logbucheintrag bearbeiten" : entry ? "Logbucheintrag ergänzen" : "Neuer Logbucheintrag"}</h2><button type="button" class="close icon-button" aria-label="Schliessen">✕</button></div><div class="form-body"><div class="form-grid">${
@@ -525,7 +531,7 @@ export function createLogbook(context) {
                 .map((s) => [s.id, s.name]),
               sid,
             )}</select></label>${dateField}<label class="full">Anlage<select name="plantId" required ${sid ? "" : "disabled"}><option value="">Bitte Anlage wählen</option>${plantOptions(sid)}</select></label><label class="full">Titel / Kurzbeschreibung<input name="title" required maxlength="300" value="${esc(entry?.title || "")}"></label>`
-      }<label class="full">Tätigkeit<select name="activity"><option value="">Keine Tätigkeit ausgewählt</option>${options(roundActivities, entry?.activity)}</select></label><label class="full">${!editableFields ? "Beschreibung ergänzen" : "Beschreibung"}<span class="mentions-info">@Name schreiben, um Personen zu markieren.</span><textarea name="description" rows="4" ${editableFields ? "required" : ""} placeholder="${entry ? "Neue Feststellungen oder Arbeiten ergänzen …" : "Feststellungen, Arbeiten und Messwerte dokumentieren …"}">${fullEdit ? esc(entry.description) : ""}</textarea></label>${`<label class="full">Status<select name="status">${options(["Erledigt", "Pendenz", "In Bearbeitung"], entry?.status || "Erledigt")}</select></label>${!editableFields ? "" : `<div class="full form-grid pending-fields"><label>Fälligkeitsdatum (optional)<input name="dueDate" type="date" value="${esc(entry?.dueDate || "")}"></label><label class="full">Notiz / nächste Schritte<textarea name="nextSteps" rows="3">${esc(entry?.nextSteps || "")}</textarea></label></div>`}`}<label class="full">Anhänge (optional, bis zu 10 Dateien und insgesamt 2 GB)<input name="files" type="file" multiple></label>${fullEdit && entry.attachments?.length ? `<fieldset class="full"><legend>Bestehende Anhänge entfernen</legend>${entry.attachments.map((file) => `<label class="check-label"><input type="checkbox" data-remove-attachment value="${esc(file.id)}"> ${esc(file.name)}</label>`).join("")}</fieldset>` : ""}</div><p class="form-info">${fullEdit ? "Die ursprüngliche Erfassungszeit und die Urheberschaft bleiben erhalten." : entry ? "Bestehende Angaben bleiben erhalten. Beschreibung und Dateien werden hinzugefügt." : "Ereignisdatum und Uhrzeit können für nachträgliche Einträge angepasst werden."}</p><p id="form-error" role="alert"></p></div><div class="modal-footer"><button type="button" class="secondary cancel">Abbrechen</button><button class="primary" type="submit">${fullEdit ? "Änderungen speichern" : entry ? "Ergänzung speichern" : "Eintrag speichern"}</button></div></form>`,
+      }<label class="full" ${appendOnly ? "hidden" : ""}>Tätigkeit<select name="activity"><option value="">Keine Tätigkeit ausgewählt</option>${options(roundActivities, entry?.activity)}</select></label><label class="full">${!editableFields ? "Beschreibung ergänzen" : "Beschreibung"}<span class="mentions-info">@Name schreiben, um Personen zu markieren.</span><textarea name="description" rows="4" ${editableFields ? "required" : ""} ${appendOnly ? 'maxlength="10000"' : ""} placeholder="${entry ? "Neue Feststellungen oder Arbeiten ergänzen …" : "Feststellungen, Arbeiten und Messwerte dokumentieren …"}">${fullEdit ? esc(entry.description) : ""}</textarea></label>${`<label class="full">Status<select name="status">${options(["Erledigt", "Pendenz", "In Bearbeitung"], entry?.status || "Erledigt")}</select></label>${!editableFields ? "" : `<div class="full form-grid pending-fields"><label>Fälligkeitsdatum (optional)<input name="dueDate" type="date" value="${esc(entry?.dueDate || "")}"></label><label class="full">Notiz / nächste Schritte<textarea name="nextSteps" rows="3">${esc(entry?.nextSteps || "")}</textarea></label></div>`}`}<label class="full">Anhänge (optional, bis zu 10 Dateien und insgesamt 2 GB)<input name="files" type="file" multiple></label>${fullEdit && entry.attachments?.length ? `<fieldset class="full"><legend>Bestehende Anhänge entfernen</legend>${entry.attachments.map((file) => `<label class="check-label"><input type="checkbox" data-remove-attachment value="${esc(file.id)}"> ${esc(file.name)}</label>`).join("")}</fieldset>` : ""}</div><p class="form-info">${fullEdit ? "Die ursprüngliche Erfassungszeit und die Urheberschaft bleiben erhalten." : entry ? "Die Ergänzung erhält einen eigenen Zeitstempel. Neue Schritte und die neue Fälligkeit gelten ab dem Speichern." : "Ereignisdatum und Uhrzeit können für nachträgliche Einträge angepasst werden."}</p><p id="form-error" role="alert"></p></div><div class="modal-footer"><button type="button" class="secondary cancel">Abbrechen</button><button class="primary" type="submit">${fullEdit ? "Änderungen speichern" : entry ? "Ergänzung speichern" : "Eintrag speichern"}</button></div></form>`,
     );
     const form = $("#entry-form"),
       fields = form.elements;
@@ -558,7 +564,7 @@ export function createLogbook(context) {
       .querySelector(".form-grid")
       ?.insertAdjacentHTML?.(
         "beforeend",
-        `${recipientPicker("responsible", "Zu erledigen durch")}${recipientPicker("cc", "CC · Zur Information")}${entry && !fullEdit ? `<label class="full">Fälligkeitsdatum<input name="dueDate" type="date" value="${esc(entry.dueDate || "")}"></label>` : ""}`,
+        `${recipientPicker("responsible", "Zu erledigen durch")}${recipientPicker("cc", "CC · Zur Information")}${entry && !fullEdit ? `<label class="full">Fälligkeitsdatum<input name="dueDate" type="date" value="${esc(entry.dueDate || "")}"></label>${appendOnly ? `<label class="full">Neue nächste Schritte<textarea name="followUpSteps" rows="3" maxlength="10000"></textarea></label>` : ""}` : ""}`,
       );
     const redrawResponsible = bindRecipientPicker(
       form,
@@ -575,6 +581,7 @@ export function createLogbook(context) {
     });
     bindMentions(fields.description);
     if (fields.nextSteps) bindMentions(fields.nextSteps);
+    if (fields.followUpSteps) bindMentions(fields.followUpSteps);
     form.querySelector(".cancel").onclick = () => {
       saved.clear();
       modal.close();
@@ -647,6 +654,7 @@ export function createLogbook(context) {
         entry &&
         !fullEdit &&
         !description &&
+        !fields.followUpSteps?.value.trim() &&
         !files.length &&
         fields.status.value === entry.status &&
         (!fields.occurredAt || fields.occurredAt.value === initialDate) &&
@@ -745,23 +753,30 @@ export function createLogbook(context) {
                     ? entry.completedAt || entry.updatedAt
                     : now
                   : null,
-              dueDate:
-                fields.status.value === "Erledigt"
-                  ? ""
-                  : (fields.dueDate?.value ?? entry.dueDate),
-              description: fullEdit
-                ? description
-                : description
-                  ? entry.description +
-                    "\n\n" +
-                    user.name +
-                    " · " +
-                    fmt(now) +
-                    " " +
-                    time(now) +
-                    "\n" +
-                    description
-                  : entry.description,
+              dueDate: fields.dueDate?.value ?? entry.dueDate,
+              ...(appendOnly
+                ? {
+                    followUp: {
+                      note: description,
+                      steps: fields.followUpSteps?.value || "",
+                    },
+                  }
+                : {}),
+              description: appendOnly
+                ? entry.description
+                : fullEdit
+                  ? description
+                  : description
+                    ? entry.description +
+                      "\n\n" +
+                      user.name +
+                      " · " +
+                      fmt(now) +
+                      " " +
+                      time(now) +
+                      "\n" +
+                      description
+                    : entry.description,
               attachments,
               updatedAt: now,
               updatedBy: user.initials,
@@ -775,8 +790,7 @@ export function createLogbook(context) {
               title: fields.title.value.trim(),
               description,
               status: fields.status.value,
-              dueDate:
-                fields.status.value === "Erledigt" ? "" : fields.dueDate.value,
+              dueDate: fields.dueDate.value,
               nextSteps: fields.nextSteps.value,
               occurredAt,
               createdAt: now,
@@ -794,7 +808,9 @@ export function createLogbook(context) {
             };
         const old = data.entries;
         if (fields.activity?.value || entry?.activity)
-          next.activity = fields.activity?.value || "";
+          next.activity = appendOnly
+            ? entry.activity
+            : fields.activity?.value || "";
         if (!entry || !sameRecipients) {
           next.assigneeIds = recipients.responsible
             ? [recipients.responsible]
@@ -806,7 +822,14 @@ export function createLogbook(context) {
             [
               ...(entry?.mentions || []),
               ...findMentions(
-                [next.description, next.nextSteps].filter(Boolean).join("\n"),
+                [
+                  next.description,
+                  next.nextSteps,
+                  next.followUp?.note,
+                  next.followUp?.steps,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 data.users,
               ),
             ].map((p) => [p.id, p]),
@@ -861,7 +884,7 @@ export function createLogbook(context) {
               .map((p) => esc(p.name))
               .join(", ")}</p>`
           : ""
-      }<h3>Dokumentation</h3><p class="prewrap">${esc(e.description)}</p>${e.dueDate ? `<p><b>Fällig:</b> ${fmt(e.dueDate + "T12:00:00")}</p>` : ""}${e.nextSteps ? `<h3>Nächste Schritte</h3><p class="prewrap">${esc(e.nextSteps)}</p>` : ""}${e.attachments?.length ? `<h3>Anhänge</h3>${e.attachments.map((a) => `<button class="secondary attachment" data-file="${a.id}">${icon("file")} ${esc(a.name)}</button>`).join("")}` : ""}${isAdministrator(user) ? `<details class="history"><summary>Änderungsverlauf (${e.history?.length || 0})</summary><p>Erstellt am ${fmt(e.createdAt)} · ${time(e.createdAt)} · ${esc(e.createdBy)}</p>${(e.history || []).map((h) => `<p>${fmt(h.at)} · ${time(h.at)} · ${esc(h.name || h.by)}<br>Vorher: ${esc(h.status)} · ${esc(h.title)}${h.occurredAt ? ` · Ereignis: ${esc(fmt(h.occurredAt))} ${esc(time(h.occurredAt))}` : ""}</p>`).join("")}</details>` : ""}</div><div class="modal-footer">${mayDelete ? '<button class="danger-button" id="delete-entry">Eintrag löschen</button>' : ""}${mayEdit ? '<button class="secondary" id="edit">Bearbeiten</button>' : ""}${mayEdit && e.status !== "Erledigt" ? '<button class="primary" id="complete">' + icon("check") + " Als erledigt markieren</button>" : ""}</div>`,
+      }<h3>Dokumentation</h3><p class="prewrap">${esc(e.description)}</p>${e.dueDate ? `<p><b>Fällig:</b> ${fmt(e.dueDate + "T12:00:00")}</p>` : ""}${e.nextSteps ? `<h3>Nächste Schritte</h3><p class="prewrap">${esc(e.nextSteps)}</p>` : ""}${e.followUps?.length ? `<h3>Ergänzungen</h3><ol class="entry-followups">${e.followUps.map((update) => `<li><b>${esc(update.author)} · ${esc(fmt(update.at))} ${esc(time(update.at))}</b>${update.note ? `<p class="prewrap">${esc(update.note)}</p>` : ""}${update.steps ? `<p class="prewrap"><b>Nächste Schritte:</b> ${esc(update.steps)}</p>` : ""}${update.previousSteps && update.steps && update.previousSteps !== update.steps ? `<p class="prewrap"><b>Bisherige Schritte:</b> ${esc(update.previousSteps)}</p>` : ""}${update.previousDueDate !== update.dueDate ? `<p>Fälligkeit: ${esc(update.previousDueDate ? fmt(update.previousDueDate + "T12:00:00") : "—")} → ${esc(update.dueDate ? fmt(update.dueDate + "T12:00:00") : "—")}</p>` : ""}</li>`).join("")}</ol>` : ""}${e.attachments?.length ? `<h3>Anhänge</h3>${e.attachments.map((a) => `<button class="secondary attachment" data-file="${a.id}">${icon("file")} ${esc(a.name)}</button>`).join("")}` : ""}${isAdministrator(user) ? `<details class="history"><summary>Änderungsverlauf (${e.history?.length || 0})</summary><p>Erstellt am ${fmt(e.createdAt)} · ${time(e.createdAt)} · ${esc(e.createdBy)}</p>${(e.history || []).map((h) => `<p>${fmt(h.at)} · ${time(h.at)} · ${esc(h.name || h.by)}<br>Vorher: ${esc(h.status)} · ${esc(h.title)}${h.occurredAt ? ` · Ereignis: ${esc(fmt(h.occurredAt))} ${esc(time(h.occurredAt))}` : ""}</p>`).join("")}</details>` : ""}</div><div class="modal-footer">${mayDelete ? '<button class="danger-button" id="delete-entry">Eintrag löschen</button>' : ""}${mayEdit ? '<button class="secondary" id="edit">Eintrag ergänzen</button>' : ""}${mayEdit && e.status !== "Erledigt" ? '<button class="primary" id="complete">' + icon("check") + " Als erledigt markieren</button>" : ""}</div>`,
     );
     if (mayDelete) $("#delete-entry").onclick = () => removeEntry(id);
     if (responsibility(e) || copies(e).length)
@@ -880,7 +903,7 @@ export function createLogbook(context) {
     if (mayEdit)
       $("#edit").onclick = () => {
         modal.close();
-        entryForm(id);
+        entryForm(id, true);
       };
     if ($("#complete"))
       $("#complete").onclick = () => {
@@ -902,7 +925,6 @@ export function createLogbook(context) {
         e.updatedBy = user.initials;
         e.updatedByName = user.name;
         e.updatedCompany = user.company;
-        e.dueDate = "";
         if (!save()) {
           Object.assign(e, previous);
           return;
@@ -982,5 +1004,11 @@ export function createLogbook(context) {
       toast("Logbucheintrag gelöscht.");
     };
   }
-  return { logView, bindFilters, entryForm, entryDetail };
+  return {
+    logView,
+    bindFilters,
+    entryForm,
+    entryDetail,
+    ...createLogbookCalendar(context),
+  };
 }
