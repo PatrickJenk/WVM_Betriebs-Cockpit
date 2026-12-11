@@ -6,7 +6,7 @@
   "description": "Betriebsführung für die Wärmeverbünde Marzili, Mösli und Buchsee",
   "scripts": {
     "start": "node --watch server.cjs",
-    "check": "node tests/smoke.cjs && node tests/management.cjs && node tests/structure.cjs && node tests/admin-folders.cjs && node tests/structure-http.cjs && node tests/documents.cjs && node tests/logbook.cjs && node tests/mentions.cjs && node tests/session-identity.cjs && node tests/http.cjs && node tests/shared.cjs && node tests/security.cjs && node tests/accounts.cjs && node tests/leadership.cjs && node tests/collaboration.cjs && node tests/collaboration-ui.cjs && node tests/collaboration-audit.cjs && node tests/local-test.cjs",
+    "check": "node tests/smoke.cjs && node tests/management.cjs && node tests/structure.cjs && node tests/admin-folders.cjs && node tests/structure-http.cjs && node tests/documents.cjs && node tests/logbook.cjs && node tests/control-schedule.cjs && node tests/mentions.cjs && node tests/session-identity.cjs && node tests/http.cjs && node tests/shared.cjs && node tests/security.cjs && node tests/accounts.cjs && node tests/leadership.cjs && node tests/collaboration.cjs && node tests/collaboration-ui.cjs && node tests/collaboration-audit.cjs && node tests/local-test.cjs",
     "format": "prettier --write \"src/**/*.js\" \"src/**/*.css\" \"public/*.js\" \"public/*.html\" \"tests/*.cjs\" \"*.cjs\" \"tools/*.cjs\" package.json .vscode",
     "start:lan": "node --watch server.cjs --lan",
     "start:production": "node --env-file-if-exists=.env.production server-hosting.cjs",

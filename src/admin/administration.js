@@ -1,7 +1,8 @@
 import { uuid } from "../services/ids.js";
 // Nur Administratoren: Anlagen und Dokumentordner verwalten.
 export function createAdministration({
-  networks = [],
+  site,
+  network,
   data,
   user,
   esc,
@@ -212,24 +213,20 @@ export function createAdministration({
       }
     };
   }
-  function activities(back, selected = networks[0]?.id || "", editing = "") {
-    if (!isAdmin()) return;
+  function activities(siteId, editing = "") {
+    const station = site?.(siteId);
+    if (!isAdmin() || !station || station.type) return;
+    const selected = station.heatNetworkId;
     const catalog = data.activities || [];
     const names = catalog
       .filter(({ networkId }) => networkId === selected)
       .map(({ name }) => name);
     show(
       `<div class="modal-heading"><h2>Tätigkeiten verwalten</h2><button type="button" class="close icon-button" aria-label="Schliessen">✕</button></div>
-      <div class="form-body"><label>Wärmeverbund<select id="activity-network">${options(
-        networks.map(({ id, name }) => [id, name]),
-        selected,
-      )}</select></label>
+      <div class="form-body"><p>Wärmeverbund: ${esc(network(selected)?.name)}</p>
       ${names.map((name) => `<p><strong>${esc(name)}</strong> <button type="button" class="secondary" data-activity-edit="${esc(name)}">Bearbeiten</button> <button type="button" class="danger-button" data-activity-remove="${esc(name)}">Entfernen</button></p>`).join("")}
       ${selected ? `<form id="activity-form"><label>${editing ? "Tätigkeit bearbeiten" : "Neue Tätigkeit"}<input name="activityName" required maxlength="120" value="${esc(editing)}"></label><p role="alert"></p><button class="primary" type="submit">Speichern</button></form>` : ""}</div>`,
-      back,
     );
-    document.querySelector("#activity-network").onchange = (event) =>
-      activities(back, event.target.value);
     const replaceCatalog = (previous, name) => {
       const next = catalog.filter(
         (activity) =>
@@ -238,13 +235,12 @@ export function createAdministration({
       if (name) next.push({ networkId: selected, name });
       const original = data.activities;
       data.activities = next;
-      if (save()) activities(back, selected);
+      if (save()) activities(siteId);
       else if (original === undefined) delete data.activities;
       else data.activities = original;
     };
     document.querySelectorAll("[data-activity-edit]").forEach((button) => {
-      button.onclick = () =>
-        activities(back, selected, button.dataset.activityEdit);
+      button.onclick = () => activities(siteId, button.dataset.activityEdit);
     });
     document.querySelectorAll("[data-activity-remove]").forEach((button) => {
       button.onclick = () => {

@@ -1191,10 +1191,26 @@ async function call(url, method = "GET", payload, token) {
       "PUT",
       {
         scope: "site",
-        intervals: intervalsFor().map((interval) => ({
-          ...interval,
-          timing: "anchored",
-        })),
+        intervals: intervalsFor().map((interval) => {
+          if (interval.unit !== "months") return interval;
+          const anchor = interval.id === "yearly" ? nextMonday : monday;
+          const week = Math.floor((anchor.getUTCDate() - 1) / 7) + 1;
+          // Fifth Mondays have no selectable monthly slot. Exercise the same
+          // API flow with a weekly cadence then; date rules have fixed-clock tests.
+          return week === 5
+            ? {
+                ...interval,
+                timing: "anchored",
+                unit: "weeks",
+                every: 4 * interval.every,
+              }
+            : {
+                ...interval,
+                timing: "anchored",
+                week,
+                month: anchor.getUTCMonth() + 1,
+              };
+        }),
         version: (await getConfig(otherSiteFormUrl)).form.version,
         folderId: "",
         useBase: false,
@@ -1215,7 +1231,11 @@ async function call(url, method = "GET", payload, token) {
       (item) => item.controlRoundPending,
     );
     assert.equal(entry.status, "Pendenz");
-    assert.equal(entry.dueDate, schedule.isoDate(monday));
+    assert.equal(entry.controlWeekStart, schedule.isoDate(monday));
+    assert.equal(
+      entry.dueDate,
+      schedule.isoDate(new Date(monday.getTime() + 6 * 86400000)),
+    );
     assert.equal(entry.title, "Halbjährlicher Kontrollrundgang");
     assert.deepEqual(entry.assigneeIds, []);
     await save(await read());
@@ -1241,7 +1261,8 @@ async function call(url, method = "GET", payload, token) {
       409,
     );
 
-    const scheduledUrl = otherSiteFormUrl + "?templateId=scheduled";
+    const scheduledUrl =
+      otherSiteFormUrl + "?templateId=scheduled&entryId=" + entry.id;
     const { form: planned, start: scheduledStart } =
       await getConfig(scheduledUrl);
     const otherStart = (await getConfig(scheduledUrl)).start;
@@ -1265,6 +1286,7 @@ async function call(url, method = "GET", payload, token) {
       id: scheduledStart.id,
       startToken: scheduledStart.startToken,
       templateId: "scheduled",
+      pendingId: entry.id,
       version: planned.version,
       answers,
     };
@@ -1334,7 +1356,11 @@ async function call(url, method = "GET", payload, token) {
     assert.equal(schedule.sync(copied, [{ id: "eiger" }], nextWeek), false);
     const nextEntry = schedule.pending(copied.data, "eiger");
     assert.notEqual(nextEntry.id, entry.id);
-    assert.equal(nextEntry.dueDate, schedule.isoDate(nextMonday));
+    assert.equal(nextEntry.controlWeekStart, schedule.isoDate(nextMonday));
+    assert.equal(
+      nextEntry.dueDate,
+      schedule.isoDate(new Date(nextMonday.getTime() + 6 * 86400000)),
+    );
     assert.deepEqual(nextEntry.assigneeIds, []);
     const centralForm = (await getConfig(otherSiteFormUrl)).form;
     const central = {

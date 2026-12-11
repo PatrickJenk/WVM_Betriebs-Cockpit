@@ -29,7 +29,7 @@ function baseForm(state) {
   );
 }
 
-function findForm(state, siteId, templateId = standard) {
+function findForm(state, siteId, templateId = standard, entryId) {
   if (typeof templateId !== "string")
     throw store.error("Ungültige Vorlagen-ID.");
   if (
@@ -41,26 +41,11 @@ function findForm(state, siteId, templateId = standard) {
       (entry) =>
         entry.siteId === siteId && entry.kind === standard && !entry.id,
     );
-    const retained = stored?.columns
-      .map((label, index) =>
-        /^hinweis aus dem pflichtenheft$/i.test(label.trim()) ? -1 : index,
-      )
-      .filter((index) => index >= 0);
-    const template = stored && {
-      ...stored,
-      columns: retained.map((index) => stored.columns[index]),
-      fixedColumns: retained.map((index) => stored.fixedColumns[index]),
-      points: stored.points.map((point) =>
-        isRoundSection(point) || typeof point === "string"
-          ? point
-          : {
-              ...point,
-              cells: retained.map((index) => point.cells?.[index] || ""),
-            },
-      ),
-    };
-    const pending = schedule.pending(state.data, siteId);
-    const due = template && schedule.plan(state.data, template);
+    const template = stored && schedule.stripHandbookColumn(stored);
+    const pending = schedule.pending(state.data, siteId, entryId);
+    const due =
+      pending?.controlFormSnapshot ||
+      (template && schedule.plan(state.data, template));
     const plan =
       generated && template
         ? schedule.plan(
@@ -69,43 +54,79 @@ function findForm(state, siteId, templateId = standard) {
             new Date(),
             templateId.slice(generatedControlPrefix.length),
           )
-        : due;
+        : generated
+          ? null
+          : due;
     if (!plan || (!generated && !pending))
       throw store.error(
         "Für diese Heizzentrale ist kein Kontrollrundgang fällig.",
         404,
       );
+
     const selected = new Set(plan.effectivePoints.map((point) => point.id));
     const pendingId =
       pending &&
-      due?.effectivePoints.every(
-        (point) =>
-          isRoundSection(point) || isAshTask(point) || selected.has(point.id),
-      )
+      (!generated ||
+        ((!pending.controlFormSnapshot ||
+          pending.controlFormSnapshot.templateVersion === template?.version) &&
+          due?.effectivePoints.every(
+            (point) =>
+              isRoundSection(point) ||
+              isAshTask(point) ||
+              selected.has(point.id),
+          )))
         ? pending.id
         : undefined;
+    const source =
+      !generated && pending.controlFormSnapshot
+        ? pending.controlFormSnapshot
+        : template;
+    const {
+      effectivePoints,
+      title,
+      interval,
+      intervalId,
+      due: deadline,
+      weekStart,
+      count,
+      counts,
+      intervalLabels,
+    } = plan;
     const hasMeasurements = plan.effectivePoints.some(
       (point) => point.schedule?.inputType,
     );
     return {
-      ...plan,
+      effectivePoints,
+      title,
+      interval,
+      intervalId,
+      due: deadline,
+      weekStart,
+      count,
+      counts,
+      intervalLabels,
       id: templateId,
-      version: versionOf(template.version, pendingId, plan.effectivePoints),
+      version: versionOf(
+        source.templateVersion ?? source.version,
+        pendingId,
+        effectivePoints,
+      ),
       pendingId,
       tracked: true,
-      askAsh: template.ashEnabled ?? template.points.some(isAshTask),
-      folderId: template.folderId,
+      askAsh:
+        source.askAsh ?? source.ashEnabled ?? source.points.some(isAshTask),
+      folderId: source.folderId,
       columns: [
-        ...template.columns,
+        ...source.columns,
         "Prüfintervall",
         ...(hasMeasurements ? ["Messwert / Eingabe"] : []),
       ],
       fixedColumns: [
-        ...template.fixedColumns,
+        ...source.fixedColumns,
         true,
         ...(hasMeasurements ? [false] : []),
       ],
-      measurementIndex: hasMeasurements ? template.columns.length + 1 : -1,
+      measurementIndex: hasMeasurements ? source.columns.length + 1 : -1,
       roundTypes: [],
     };
   }
@@ -200,8 +221,8 @@ const clock = new Intl.DateTimeFormat("sv-SE", {
   timeStyle: "short",
 });
 
-function forms(state, siteId, authorId, templateId = standard) {
-  const form = findForm(state, siteId, templateId);
+function forms(state, siteId, authorId, templateId = standard, entryId) {
+  const form = findForm(state, siteId, templateId, entryId);
   const id = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const startToken = store.encrypt(
@@ -212,6 +233,7 @@ function forms(state, siteId, authorId, templateId = standard) {
       templateId,
       id,
       startedAt,
+      form.pendingId ?? null,
     ]),
   );
   const [date, time] = clock.format(new Date(startedAt)).split(" ");
@@ -616,7 +638,16 @@ function validateIntervals(input) {
       throw store.error(
         "Ein gültiges erstes Datum für das Prüfintervall eingeben.",
       );
-    const { weekday, ordinal } = interval;
+    const { weekday, ordinal, week, month } = interval;
+    if (
+      (week !== undefined &&
+        (!Number.isInteger(week) || week < 1 || week > 4)) ||
+      (month !== undefined &&
+        (!Number.isInteger(month) || month < 1 || month > 12))
+    )
+      throw store.error(
+        "Eine Woche von 1 bis 4 und einen gültigen Monat auswählen.",
+      );
     if (
       ["weekday", "ordinal-weekday"].includes(timing) &&
       (!Number.isInteger(weekday) || weekday < 0 || weekday > 6)
@@ -634,6 +665,8 @@ function validateIntervals(input) {
       every,
       timing,
       ...(startDate ? { startDate } : {}),
+      ...(unit === "months" && week !== undefined ? { week } : {}),
+      ...(unit === "months" && month !== undefined ? { month } : {}),
       ...(["weekday", "ordinal-weekday"].includes(timing) ? { weekday } : {}),
       ...(timing === "ordinal-weekday" ? { ordinal } : {}),
       ...(previousDefault ? { title: previousDefault.title } : {}),
@@ -646,7 +679,7 @@ function readRun(site, author, form, input) {
   try {
     if (typeof input.startToken !== "string" || input.startToken.length > 1024)
       throw Error();
-    const [scope, siteId, userId, kind, runId, at] = JSON.parse(
+    const [scope, siteId, userId, kind, runId, at, pendingId] = JSON.parse(
       store.decrypt(input.startToken),
     );
     if (
@@ -655,6 +688,7 @@ function readRun(site, author, form, input) {
       userId !== author.id ||
       kind !== form.id ||
       runId !== input.id ||
+      (pendingId ?? null) !== (form.pendingId ?? null) ||
       typeof at !== "string" ||
       !Number.isFinite(Date.parse(at))
     )

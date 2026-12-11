@@ -1,9 +1,23 @@
+export function controlWeekLabel(start) {
+  const thursday = new Date(start + "T00:00:00Z");
+  thursday.setUTCDate(thursday.getUTCDate() + 3);
+  const year = thursday.getUTCFullYear();
+  const week = Math.ceil(
+    ((thursday - Date.UTC(year, 0, 1)) / 86400000 + 1) / 7,
+  );
+  return `KW ${week}/${year}`;
+}
 // Nicht erledigte Arbeiten: abgelaufenes Fälligkeitsdatum oder mehr als 30 Tage alt.
 export function isOverdue(entry, now = new Date()) {
   if (entry.status === "Erledigt") return false;
   const today = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Europe/Zurich",
   }).format(now);
+  if (entry.controlWeekStart) {
+    const sunday = new Date(entry.controlWeekStart + "T00:00:00Z");
+    sunday.setUTCDate(sunday.getUTCDate() + 6);
+    return sunday.toISOString().slice(0, 10) < today;
+  }
   const started = Date.parse(entry.createdAt || entry.occurredAt);
   return Boolean(
     (entry.dueDate && entry.dueDate < today) ||

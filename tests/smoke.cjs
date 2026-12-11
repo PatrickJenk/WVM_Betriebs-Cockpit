@@ -236,6 +236,21 @@ const fs = require("node:fs"),
   vm.runInContext("current='eiger';tab='docs';render()", context);
   assert.doesNotMatch(node("#content").innerHTML, /id="my-mentions"/);
   assert.match(node("#content").innerHTML, /data-tab="control-sheet"/);
+  assert.match(
+    node("#content").innerHTML,
+    /id="manage-plants"[^]*?id="manage-activities"/,
+  );
+  data.activities = [
+    { networkId: "marzili", name: "Tätigkeit Marzili" },
+    { networkId: "moesli", name: "Tätigkeit Mösli" },
+  ];
+  node("#manage-activities").onclick();
+  assert.match(node("#modal").innerHTML, /Tätigkeit Marzili/);
+  assert.doesNotMatch(
+    node("#modal").innerHTML,
+    /Tätigkeit Mösli|id="activity-network"/,
+  );
+  node("#modal").close();
   vm.runInContext("tab='control-sheet';render()", context);
   const archived = [
     { id: "archive-old", siteId: "eiger", uploadedAt: "2026-01-02T08:00:00Z" },
@@ -380,6 +395,7 @@ const fs = require("node:fs"),
   assert.ok(!node("#app").innerHTML.includes('id="manage-cockpit"'));
   assert.ok(node("#app").innerHTML.includes('id="own-password-button"'));
   assert.ok(!node("#content").innerHTML.includes('id="manage-plants"'));
+  assert.ok(!node("#content").innerHTML.includes('id="manage-activities"'));
   assert.ok(!node("#content").innerHTML.includes('id="new-folder"'));
   assert.ok(!node("#content").innerHTML.includes('id="new-section"'));
   assert.ok(!node("#content").innerHTML.includes("data-edit-section="));

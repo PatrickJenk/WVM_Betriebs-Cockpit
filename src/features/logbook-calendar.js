@@ -53,9 +53,8 @@ export function createLogbookCalendar({
     preference();
     const byDay = new Map();
     for (const entry of data.entries) {
-      const day = entry.controlRoundPending
-        ? entry.controlCalendarDate
-        : entry.dueDate;
+      if (entry.controlRoundPending || entry.controlRunId) continue;
+      const day = entry.dueDate;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day || "") || !isVisible(entry)) continue;
       const entries = byDay.get(day) || [];
       entries.push(entry);

@@ -37,13 +37,12 @@ Der Tätigkeitskatalog liegt in `state.data.activities`. Beim ersten Lesen eines
 Logbucheinträge je Wärmeverbund auf. Der nächste erfolgreiche State-Speichervorgang
 speichert den Katalog. Einträge behalten ihren gespeicherten Tätigkeitstext,
 auch nach dem Umbenennen oder Entfernen aus dem Katalog. Bei leeren Verbünden
-pflegt ein Admin die Auswahlliste unter «Cockpit verwalten → Tätigkeiten».
+pflegt ein Admin die Auswahlliste über «Tätigkeiten verwalten» in der jeweiligen Heizzentrale.
 
 Alte WVM- und EPC-Konten erhalten die betrieblichen Grundrechte der Rolle User.
 Kontaktrechte erfordern die ausdrückliche Zuweisung von Leiter EWB oder Leiter WVM.
 Die Unternehmenszugehörigkeit und bestehende Zugriffe auf die Betriebsführung
-bleiben bestehen. Der Server ergänzt bei der nächsten Rundgangsplanung das
-Kalenderdatum für fest terminierte Rundgänge im State. Diese Erweiterungen
+bleiben bestehen. Der Server speichert je Heizzentrale die zuletzt geplante Kalenderwoche. Neue Rundgänge erhalten den Wochenbeginn, die Intervall-ID und einen Stand der verwendeten Vorlage. Offene Alteinträge behalten ihre ID und Zuweisung. Diese Erweiterungen
 benötigen keine zusätzlichen SQLite-Tabellen oder SQL-Migrationen.
 
 Das vorhandene Backend führt additive Tabellen-/Spaltenergänzungen beim Laden

@@ -263,13 +263,18 @@ module.exports = async function controlSheet(
         d.id === id && d.siteId === siteId && d.mimeType === "application/pdf",
     );
   if (mode === "form" && !editingForm) {
-    const templateId = new URL(req.url, "http://localhost").searchParams.get(
-      "templateId",
-    );
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const templateId = params.get("templateId");
     json(
       res,
       200,
-      round.forms(initial, siteId, actor.id, templateId ?? undefined),
+      round.forms(
+        initial,
+        siteId,
+        actor.id,
+        templateId ?? undefined,
+        params.get("entryId") || undefined,
+      ),
     );
     return true;
   }
@@ -341,7 +346,8 @@ module.exports = async function controlSheet(
     const result = store.locked(() => {
       const state = store.read();
       const { u } = verify(state);
-      const entry = schedule.pending(state.data, siteId);
+      const entry =
+        input?.entryId && schedule.pending(state.data, siteId, input.entryId);
       if (!entry || entry.id !== input?.entryId)
         throw store.error("Diese Rundgangspendenz ist nicht mehr offen.", 409);
       const current = entry.assigneeIds[0] || "";
@@ -384,6 +390,7 @@ module.exports = async function controlSheet(
       const deleting = req.method === "DELETE" || mode === "form-remove";
       if (deleting) round.deleteForm(state, siteId, input);
       else {
+        schedule.sync(state, [site]);
         round.saveForm(state, site, input, archiveFolder);
         schedule.sync(state, [site]);
       }
@@ -498,10 +505,10 @@ module.exports = async function controlSheet(
     if (!digital) return findTemplate(state);
     if (
       input.templateId === "scheduled" &&
-      !schedule.pending(state.data, siteId)
+      !schedule.pending(state.data, siteId, input.pendingId)
     )
       return null;
-    return round.findForm(state, siteId, input.templateId);
+    return round.findForm(state, siteId, input.templateId, input.pendingId);
   };
   const source = selectTemplate(initial);
   if (
@@ -603,7 +610,7 @@ module.exports = async function controlSheet(
               (f.controlArchive ||
                 (!f.parentId && f.name === "Kontrollrundgänge")),
           );
-      if (source.folderId && !folder)
+      if (source.folderId && !folder && !run.pendingId)
         throw store.error(
           "Der gewählte Ablageordner fehlt. Admin soll die Vorlage aktualisieren.",
           409,
@@ -657,7 +664,11 @@ module.exports = async function controlSheet(
       });
       (state.data.controlRuns ??= []).push({ ...run, documentId });
       if (run.pendingId)
-        schedule.complete(schedule.pending(state.data, siteId), run, u);
+        schedule.complete(
+          schedule.pending(state.data, siteId, run.pendingId),
+          run,
+          u,
+        );
       if (source.tracked) schedule.sync(state, [site]);
       state.revision++;
       store.persist(state);

@@ -20,6 +20,7 @@ const assert = require("node:assert/strict");
         nodes.set(id, {});
     },
     structure: { manage: visited("navigation") },
+    activities: visited("activities"),
     collaboration: { can: (right) => right === "smtp", mail: visited("mail") },
     accounts: {
       manage(message, back) {

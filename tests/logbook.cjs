@@ -312,7 +312,10 @@ const assert = require("node:assert/strict");
     container.querySelector('[data-calendar-entry="flexible-round"]'),
     null,
   );
-  assert.ok(container.querySelector('[data-calendar-entry="fixed-round"]'));
+  assert.equal(
+    container.querySelector('[data-calendar-entry="fixed-round"]'),
+    null,
+  );
   card.click();
   assert.equal(opened, "check");
   container.querySelector('[data-calendar-view="year"]').click();

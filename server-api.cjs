@@ -168,6 +168,7 @@ function participants(entry, users) {
 }
 function entryForClient(entry, users, includeHistory) {
   const visibleEntry = { ...entry, participants: participants(entry, users) };
+  delete visibleEntry.controlFormSnapshot;
   if (!includeHistory) delete visibleEntry.history;
   return visibleEntry;
 }
@@ -1025,7 +1026,14 @@ module.exports = async function api(req, res) {
         );
         for (const entry of next.entries) {
           const original = generated.get(entry.id);
-          if (!original && !entry.controlRoundPending && !entry.controlRunId)
+          if (
+            !original &&
+            !entry.controlRoundPending &&
+            !entry.controlRunId &&
+            !entry.controlFormSnapshot &&
+            !entry.controlWeekStart &&
+            !entry.controlIntervalId
+          )
             continue;
           if (
             !original ||
@@ -1221,6 +1229,7 @@ module.exports = async function api(req, res) {
           "controlRuns",
           "controlTemplates",
           "controlRoundBase",
+          "controlScheduleWeeks",
         ])
           if (!before[field]) delete next[field];
         next.entries = next.entries.map(

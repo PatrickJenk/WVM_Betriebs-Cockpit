@@ -13,6 +13,7 @@ import {
   logbookAttachmentBytes,
   logbookAttachmentCount,
   canCompleteEntry,
+  controlWeekLabel,
 } from "../services/entry-status.js";
 // Logbuch: Filter, Tabelle, Formular und Eintragsdetails.
 export function createLogbook(context) {
@@ -176,7 +177,7 @@ export function createLogbook(context) {
   };
   function badges(e) {
     let { current, filters, onlyOpen } = getState();
-    return `<span class="badge ${e.status === "Erledigt" ? "done" : e.status === "Pendenz" ? "pending" : "progress"}">${esc(e.status)}</span>${overdue(e) ? '<span class="badge late">Überfällig</span>' : ""}`;
+    return `<span class="badge ${e.status === "Erledigt" ? "done" : e.status === "Pendenz" ? "pending" : "progress"}">${esc(e.controlWeekStart && e.status === "Pendenz" ? "Offen" : e.status)}</span>${overdue(e) ? '<span class="badge late">Überfällig</span>' : ""}`;
   }
   function filtered(entries) {
     let { current, filters, onlyOpen } = getState();
@@ -304,10 +305,10 @@ export function createLogbook(context) {
   function table(rows) {
     let { current, filters, onlyOpen } = getState();
     return rows.length
-      ? `<div class="table-scroll"><table><thead><tr><th>DATUM / ZEIT</th>${!current ? "<th>WÄRMEVERBUND / STANDORT</th>" : ""}<th>ANLAGE / KURZBESCHREIBUNG</th><th>FÄLLIGKEIT</th><th>STATUS</th><th>ERSTELLER</th><th>ZU ERLEDIGEN DURCH</th><th></th></tr></thead><tbody>${rows
+      ? `<div class="table-scroll"><table><thead><tr><th>DATUM / ZEIT</th>${!current ? "<th>WÄRMEVERBUND / STANDORT</th>" : ""}<th>ANLAGE / KURZBESCHREIBUNG</th><th>FÄLLIGKEIT / ZEITRAUM</th><th>STATUS</th><th>ERSTELLER</th><th>ZU ERLEDIGEN DURCH</th><th></th></tr></thead><tbody>${rows
           .map(
             (e) =>
-              `<tr><td><b>${fmt(e.occurredAt)}</b><small>${time(e.occurredAt)} Uhr</small></td>${!current ? `<td><b>${esc(network(site(e.siteId).heatNetworkId).name)}</b><small>${esc(site(e.siteId).name)}</small></td>` : ""}<td class="description"><small>${esc([plant(e.plantId), e.activity].filter(Boolean).join(" · "))}</small><button data-entry="${e.id}">${esc(e.title)}</button></td><td>${e.dueDate ? esc(fmt(e.dueDate + "T12:00:00")) : "—"}</td><td><div class="badges">${badges(e)}</div></td><td>${esc(author(e))}</td><td>${esc(
+              `<tr><td>${e.controlWeekStart ? `<b>${fmt(e.createdAt)}</b><small>Erstellt</small>` : `<b>${fmt(e.occurredAt)}</b><small>${time(e.occurredAt)} Uhr</small>`}</td>${!current ? `<td><b>${esc(network(site(e.siteId).heatNetworkId).name)}</b><small>${esc(site(e.siteId).name)}</small></td>` : ""}<td class="description"><small>${esc([plant(e.plantId), e.activity].filter(Boolean).join(" · "))}</small><button data-entry="${e.id}">${esc(e.title)}</button></td><td>${e.controlWeekStart ? esc(controlWeekLabel(e.controlWeekStart)) : e.dueDate ? esc(fmt(e.dueDate + "T12:00:00")) : "—"}</td><td><div class="badges">${badges(e)}</div></td><td>${esc(author(e))}</td><td>${esc(
                 assignees(e)
                   .map((u) => u.name)
                   .join(", ") || (e.controlRoundPending ? "@alle" : "—"),
@@ -982,12 +983,12 @@ export function createLogbook(context) {
       (person) => person.active !== false || person.id === assigned,
     );
     show(`<div class="modal-heading"><div><div class="eyebrow">${esc(site(entry.siteId).name)}</div><h2>${esc(entry.title)}</h2></div><button type="button" class="close icon-button" aria-label="Schliessen">✕</button></div>
-      <div class="form-body"><div class="detail-meta">${badges(entry)}</div><p>${esc(entry.description)}</p>
+      <div class="form-body"><div class="detail-meta">${badges(entry)}</div><p>${esc(entry.description)}</p>${entry.controlWeekStart ? `<p>Zeitraum: ${esc(controlWeekLabel(entry.controlWeekStart))}</p>` : ""}
       ${
         finished
           ? `<p>Ausgeführt von ${esc(entry.updatedByName)} am ${fmt(entry.completedAt)}.</p>
            <a href="/api/sites/${encodeURIComponent(entry.siteId)}/control-report/${encodeURIComponent(entry.controlRunId)}?inline=1" target="_blank" rel="noopener noreferrer">Kontrollblatt als PDF öffnen</a>`
-          : `<p>Fällig seit ${fmt(entry.dueDate + "T12:00:00")}.</p>
+          : `${entry.controlWeekStart ? "" : `<p>Fällig seit ${fmt(entry.dueDate + "T12:00:00")}.</p>`}
            <label>Zuständigkeit<select id="control-assignee">${options([["", "@alle"], ...people.map((person) => [person.id, person.name])], assigned)}</select></label>
            <div class="round-point-actions"><button type="button" class="secondary" id="control-assign">Zuweisung speichern</button>
            ${assigned !== user.id ? '<button type="button" class="secondary" id="control-claim">Selbst übernehmen</button>' : ""}</div>

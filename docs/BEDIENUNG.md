@@ -51,7 +51,9 @@ Bisherige Zusatz- und PDF-Vorlagen lassen sich im Vorlagenmenü auswählen und m
 
 Das Register **Dokumente** einer Station enthält die lokale Ablage. Einen Ordner öffnen, um Dateien hochzuladen. Dateien können auch auf einen Ordner gezogen werden. Über den Dateinamen öffnest du die Vorschau. Die verfügbaren Aktionen hängen von Rolle und Urheberschaft ab.
 
-Admins können **Anlagen verwalten** und die Register oder Ordner der Station pflegen. Über **Cockpit verwalten** erreichen Admins die Navigation, Benutzerverwaltung und, mit entsprechender Berechtigung, den E-Mail-Versand.
+Admins können **Anlagen verwalten** und die Register oder Ordner der Station pflegen. In Heizzentralen öffnet **Tätigkeiten verwalten** den Katalog des zugehörigen Wärmeverbunds. Über **Cockpit verwalten** erreichen Admins die Navigation, Benutzerverwaltung und, mit entsprechender Berechtigung, den E-Mail-Versand.
+
+Automatische Kontrollrundgänge stehen im Dashboard und im Register **Kontrollblatt**. Jede ISO-Kalenderwoche läuft von Montag bis Sonntag in der Zeitzone Europe/Zurich. Die erste Woche eines Monats beginnt mit dessen erstem Montag. Eine begonnene Woche zählt zum Monat ihres Montags, auch wenn sie im Folgemonat endet. Für halbjährliche Intervalle wiederholt sich die gewählte Woche sechs Monate nach dem Startmonat, für jährliche Intervalle zwölf Monate danach. Tagesintervalle werden pro Kalenderwoche gebündelt. Treffen mehrere Intervalle zusammen, enthält der umfangreichste Rundgang auch die aktiven Punkte der kürzeren Intervalle. Am nächsten Montag wird ein offener Rundgang als überfällig angezeigt und kann weiterhin abgeschlossen werden.
 
 ## Betriebsführung
 

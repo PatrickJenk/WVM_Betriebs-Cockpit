@@ -7,7 +7,7 @@ import {
   generalDocumentationId,
   siteTabs,
 } from "./services/structure.js";
-import { isOverdue } from "./services/entry-status.js";
+import { controlWeekLabel, isOverdue } from "./services/entry-status.js";
 import { entryMentions, mentionSummary } from "./services/mentions.js";
 import { uuid } from "./services/ids.js";
 // Einstiegspunkt: Daten laden, Navigation und Ansichten verbinden.
@@ -270,7 +270,6 @@ function shell() {
         structure,
         accounts,
         collaboration,
-        activities: admin.activities,
       }).open();
   render();
 }
@@ -365,7 +364,7 @@ function controlSheetView(siteId) {
       entry.kind === standardControlTemplate &&
       !entry.id,
   );
-  const pending = data.entries.find(
+  const pending = data.entries.filter(
     (entry) =>
       entry.siteId === siteId &&
       entry.controlRoundPending &&
@@ -383,16 +382,21 @@ function controlSheetView(siteId) {
             (point) => point.type !== "section" && !point.schedule,
           ),
       );
-  const choices = pending
-    ? [
-        {
-          id: scheduledControlTemplate,
-          title: pending.title,
-          interval: controlPointCountLabel(pending.controlPointCount),
-        },
-        ...manual,
+  const choices = [
+    ...pending.map((entry) => ({
+      id: scheduledControlTemplate,
+      entryId: entry.id,
+      title: entry.title,
+      interval: [
+        entry.controlWeekStart && controlWeekLabel(entry.controlWeekStart),
+        overdue(entry) ? "Überfällig" : "Offen",
+        controlPointCountLabel(entry.controlPointCount),
       ]
-    : manual;
+        .filter(Boolean)
+        .join(" · "),
+    })),
+    ...manual,
+  ];
   const archive = data.documents
     .filter((doc) => doc.siteId === siteId && doc.controlRun)
     .sort(newestControlSheetFirst);
@@ -412,9 +416,9 @@ function controlSheetView(siteId) {
     ).length,
   }));
   return `<div class="panel-heading"><h2>Kontrollblatt</h2>${isAdministrator(user) ? '<button type="button" class="secondary" id="control-edit-template">Vorlagen bearbeiten</button>' : ""}</div>
-    ${scheduled && !pending ? '<p class="form-body muted">Aktuell ist kein automatischer Kontrollrundgang fällig.</p>' : ""}
-    ${choices.length ? `<div class="form-body control-open-cards">${choices.map(({ id, title, interval }) => `<button class="control-open-card secondary ${id === scheduledControlTemplate ? "round-open-due" : ""}" type="button" data-control-template="${esc(id)}">${icon("file")}<span><strong>${esc(choices.length === 1 && title === "Kontrollblatt" ? "Neuer Kontrollrundgang" : title)}</strong><small>${id === scheduledControlTemplate ? "Jetzt fällig · " : ""}${esc(interval || "Kontrollblatt öffnen")}</small></span></button>`).join("")}</div>` : ""}
-    <details class="form-body" ${pending ? "" : "open"}><summary>Kontrollblätter nach Intervall</summary><div class="control-open-cards">${generated.map(({ id, title, count }) => `<button class="control-open-card secondary" type="button" ${count ? `data-control-template="${esc(id)}"` : "disabled"}>${icon("file")}<span><strong>${esc(title)}</strong><small>${count ? esc(controlPointCountLabel(count)) : "Keine Kontrollpunkte"}</small></span></button>`).join("")}</div></details>
+    ${scheduled && !pending.length ? '<p class="form-body muted">Aktuell ist kein automatischer Kontrollrundgang fällig.</p>' : ""}
+    ${choices.length ? `<div class="form-body control-open-cards">${choices.map(({ id, title, interval, entryId }) => `<button class="control-open-card secondary ${id === scheduledControlTemplate ? "round-open-due" : ""}" type="button" data-control-template="${esc(id)}" ${entryId ? `data-control-entry="${esc(entryId)}"` : ""}>${icon("file")}<span><strong>${esc(choices.length === 1 && title === "Kontrollblatt" ? "Neuer Kontrollrundgang" : title)}</strong><small>${esc(interval || "Kontrollblatt öffnen")}</small></span></button>`).join("")}</div>` : ""}
+    <details class="form-body" ${pending.length ? "" : "open"}><summary>Kontrollblätter nach Intervall</summary><div class="control-open-cards">${generated.map(({ id, title, count }) => `<button class="control-open-card secondary" type="button" ${count ? `data-control-template="${esc(id)}"` : "disabled"}>${icon("file")}<span><strong>${esc(title)}</strong><small>${count ? esc(controlPointCountLabel(count)) : "Keine Kontrollpunkte"}</small></span></button>`).join("")}</div></details>
     ${!standard?.intervals && template?.sourceId ? '<details class="form-body"><summary>Bisherige PDF-Vorlage</summary><button type="button" class="secondary" id="control-open-pdf">PDF-Vorlage öffnen</button></details>' : ""}
     ${
       archive.length
@@ -499,7 +503,11 @@ async function openControlSheet(siteId, template) {
 function bindControlSheet(siteId) {
   document.querySelectorAll("[data-control-template]").forEach((button) => {
     button.onclick = () =>
-      controlRounds.create(siteId, button.dataset.controlTemplate);
+      controlRounds.create(
+        siteId,
+        button.dataset.controlTemplate,
+        ...(button.dataset.controlEntry ? [button.dataset.controlEntry] : []),
+      );
   });
   if ($("#control-edit-template"))
     $("#control-edit-template").onclick = () => controlRounds.edit(siteId);
@@ -557,7 +565,7 @@ function render() {
   $("#content").innerHTML =
     `${s ? `<a href="#network/${encodeURIComponent(s.heatNetworkId)}">← Wärmeverbund ${esc(network(s.heatNetworkId).name)}</a>` : ""}${!current ? '<a href="#dashboard" class="dashboard-logo partner-logos" aria-label="Dashboard"><img class="marzili" src="/assets/marzili-logo.png" alt="Wärmeverbund Marzili Bern AG"><span class="partner-cross" aria-hidden="true">×</span><img class="ewb" src="/assets/ewb-logo.png" alt="ewb"></a>' : ""}<div class="page-heading"><div><div class="eyebrow">${s ? "WÄRMEVERBUND " + esc(network(s.heatNetworkId).name.toUpperCase()) : "GEMEINSAM. ÜBERSICHTLICH. IM BETRIEB."}</div><h1>${s ? esc(s.name) : "Wärmeverbund Betriebs Cockpit"}</h1><p>${s ? stationLabel(s) + " · Betriebsdokumentation und Unterlagen." : "Übersicht über aktuelle Einträge und offene Pendenzen aller Wärmeverbünde."}</p></div>${pageActions}</div>${
       s
-        ? `<div class="site-banner"><span class="station-type">${icon(stationIcon(s))} ${esc(stationLabel(s))}</span><a class="maps-link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address + ", Schweiz")}" target="_blank" rel="noopener noreferrer" title="Adresse in Google Maps öffnen">${icon("pin")} ${esc(s.address)} </a>${isAdministrator(user) ? '<button class="secondary" id="manage-plants">Anlagen verwalten</button>' : ""}</div><div class="tabs">${tabs.map((t) => `<div class="tab-item"><button data-tab="${esc(t.key)}" class="${tab === t.key ? "selected" : ""}">${icon("file")} ${esc(t.name)}</button>${isAdministrator(user) ? `<button class="tab-edit" data-edit-section="${esc(t.id)}" aria-label="Register bearbeiten: ${esc(t.name)}" title="Register bearbeiten">✎</button>` : ""}</div>`).join("")}${isAdministrator(user) ? '<button id="new-section" title="Register hinzufügen">+ Register</button><button id="manage-tabs" title="Register und Reihenfolge verwalten">✎ Register verwalten</button>' : ""}</div>`
+        ? `<div class="site-banner"><span class="station-type">${icon(stationIcon(s))} ${esc(stationLabel(s))}</span><a class="maps-link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address + ", Schweiz")}" target="_blank" rel="noopener noreferrer" title="Adresse in Google Maps öffnen">${icon("pin")} ${esc(s.address)} </a>${isAdministrator(user) ? '<button class="secondary" id="manage-plants">Anlagen verwalten</button>' + (!s.type ? '<button class="secondary" id="manage-activities">Tätigkeiten verwalten</button>' : "") : ""}</div><div class="tabs">${tabs.map((t) => `<div class="tab-item"><button data-tab="${esc(t.key)}" class="${tab === t.key ? "selected" : ""}">${icon("file")} ${esc(t.name)}</button>${isAdministrator(user) ? `<button class="tab-edit" data-edit-section="${esc(t.id)}" aria-label="Register bearbeiten: ${esc(t.name)}" title="Register bearbeiten">✎</button>` : ""}</div>`).join("")}${isAdministrator(user) ? '<button id="new-section" title="Register hinzufügen">+ Register</button><button id="manage-tabs" title="Register und Reihenfolge verwalten">✎ Register verwalten</button>' : ""}</div>`
         : dashboard()
     }<section class="panel">${s && !tab ? '<div class="empty"><h3>Keine Register eingeblendet</h3><p>Administratoren können über «Register verwalten» Register wieder einblenden oder hinzufügen.</p></div>' : s && tab === controlSheetTab ? controlSheetView(current) : s && tab !== "log" ? documentsView() : logView(entries)}</section><footer>Wärmeverbund Betriebs Cockpit <span>Daten werden zentral und geschützt am Server gespeichert</span></footer>`;
   $(".new-entry").onclick = () => entryForm();
@@ -629,6 +637,8 @@ function render() {
   );
   if ($("#manage-plants"))
     $("#manage-plants").onclick = () => admin.plants(current);
+  if ($("#manage-activities"))
+    $("#manage-activities").onclick = () => admin.activities(current);
 }
 
 function selectFilter(key, label, values) {
@@ -830,7 +840,8 @@ const accounts = createAccounts({
   },
 });
 const admin = createAdministration({
-  networks,
+  site,
+  network,
   getState,
   data,
   user,

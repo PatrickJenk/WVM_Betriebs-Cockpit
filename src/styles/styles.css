@@ -709,6 +709,28 @@ td small {
   background: #eef4f3;
   color: #21786e;
 }
+button.close {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: #b42318;
+  color: #fff;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+button.close:hover {
+  background: #8f1b13;
+  color: #fff;
+}
+button.close:focus-visible {
+  outline: 2px solid #8f1b13;
+  outline-offset: 3px;
+}
 .icon-button svg {
   width: 16px;
   height: 16px;
@@ -1304,6 +1326,9 @@ textarea {
 .site-banner .secondary {
   margin-left: auto;
   padding: 8px 12px;
+}
+.site-banner #manage-activities {
+  margin-left: 0;
 }
 .document-search {
   padding-top: 12px;

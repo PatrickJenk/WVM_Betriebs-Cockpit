@@ -1,3 +1,4 @@
+import { controlWeekLabel } from "../services/entry-status.js";
 import {
   controlChoices,
   controlDateLabel,
@@ -29,13 +30,14 @@ export function createControlRounds({
   recoverSession,
 }) {
   const drafts = new Map();
-  const configuration = (siteId, templateId) =>
+  const configuration = (siteId, templateId, pendingId) =>
     repository.call(
       "GET",
       "/api/sites/" +
         encodeURIComponent(siteId) +
         "/control-form" +
-        (templateId ? "?templateId=" + encodeURIComponent(templateId) : ""),
+        (templateId ? "?templateId=" + encodeURIComponent(templateId) : "") +
+        (pendingId ? "&entryId=" + encodeURIComponent(pendingId) : ""),
     );
   const templateLabel = ({ title, interval }) =>
     [title, interval].filter(Boolean).join(" · ");
@@ -80,7 +82,11 @@ export function createControlRounds({
   function create(siteId, templateId, pendingId) {
     let definition, start;
     try {
-      ({ form: definition, start } = configuration(siteId, templateId));
+      ({ form: definition, start } = configuration(
+        siteId,
+        templateId,
+        pendingId,
+      ));
       if (pendingId && definition?.pendingId !== pendingId)
         throw Error("Diese Rundgangspendenz ist nicht mehr offen.");
       if (!definition || !start)
@@ -104,7 +110,10 @@ export function createControlRounds({
     const key =
       !definition.id || definition.id === standardControlTemplate
         ? siteId
-        : siteId + ":" + definition.id;
+        : siteId +
+          ":" +
+          definition.id +
+          (scheduled ? ":" + definition.pendingId : "");
     const saved = formDraft(user.id, "control-round", key);
     const previous = drafts.get(key) || saved.read();
     const columns = definition.columns || [];
@@ -234,7 +243,7 @@ export function createControlRounds({
       ${hasAshTasks ? '<p class="muted" data-ash-summary aria-live="polite"></p>' : ""}
       ${
         scheduled
-          ? `<p><strong>${esc(controlPointCountLabel(definition.count))}</strong> · Logbuchpendenz fällig seit ${esc(controlDateLabel(definition.due))}<br>${definition.intervalLabels
+          ? `<p><strong>${esc(controlPointCountLabel(definition.count))}</strong> · ${definition.weekStart ? `Zeitraum: ${esc(controlWeekLabel(definition.weekStart))}` : `Logbuchpendenz fällig seit ${esc(controlDateLabel(definition.due))}`}<br>${definition.intervalLabels
               .map((name, index) =>
                 definition.counts[index]
                   ? esc(`${name} ${definition.counts[index]}`)
@@ -309,6 +318,7 @@ export function createControlRounds({
             startToken: draft.stamp.startToken,
             version: draft.version,
             templateId: definition.id,
+            ...(definition.pendingId && { pendingId: definition.pendingId }),
             roundType: draft.roundType,
             ...(askAsh ? { withAsh: draft.withAsh === "yes" } : {}),
             answers: draft.rows.filter(
@@ -651,7 +661,7 @@ export function createControlRounds({
     }
     function intervalEditor() {
       return `<details class="round-template-settings" data-interval-editor><summary>Prüfintervalle verwalten</summary>
-        <p>Die Reihenfolge bestimmt, welche Intervalle in einem Kontrollblatt enthalten sind. Häufigere Intervalle stehen oben.</p>
+        <p>Die erste Woche eines Monats beginnt mit seinem ersten Montag. Der Rundgang kann bis Sonntag ausgeführt werden.</p>
         ${catalogue
           .map(
             (
@@ -668,38 +678,30 @@ export function createControlRounds({
             ],
             entry.unit,
           )}</select></label>
-          <label data-interval-timing-label ${entry.unit === "months" ? "" : "hidden"}>Fälligkeit<select data-interval-timing>${options(
+          <label data-interval-week-label ${entry.unit === "months" ? "" : "hidden"}>Woche im Monat<select data-interval-week>${options(
             [
-              ["ordinal-weekday", "Bestimmter Wochentag im Monat"],
-              ["anchored", "Nach Rhythmus ab Startdatum"],
+              ["", "Aus bisherigem Termin"],
+              ["1", "Erste Woche"],
+              ["2", "Zweite Woche"],
+              ["3", "Dritte Woche"],
+              ["4", "Vierte Woche"],
             ],
-            entry.timing === "last-monday"
-              ? "ordinal-weekday"
-              : entry.timing || "anchored",
+            String(entry.week ?? ""),
           )}</select></label>
-          <label data-interval-ordinal-label ${entry.unit === "months" && entry.timing !== "anchored" ? "" : "hidden"}>Position im Monat<select data-interval-ordinal>${options(
+          <label data-interval-month-label ${entry.unit === "months" && entry.every > 1 ? "" : "hidden"}>Startmonat<select data-interval-month>${options(
             [
-              ["1", "Erster"],
-              ["2", "Zweiter"],
-              ["3", "Dritter"],
-              ["4", "Vierter"],
-              ["-1", "Letzter"],
+              ["", "Aus bisherigem Termin"],
+              ...Array.from({ length: 12 }, (_, month) => [
+                String(month + 1),
+                new Intl.DateTimeFormat("de-CH", {
+                  month: "long",
+                  timeZone: "UTC",
+                }).format(new Date(Date.UTC(2026, month, 1))),
+              ]),
             ],
-            String(entry.ordinal ?? (entry.timing === "last-monday" ? -1 : 1)),
+            String(entry.month ?? ""),
           )}</select></label>
-          <label data-interval-weekday-label ${entry.unit === "weeks" || (entry.unit === "months" && entry.timing !== "anchored") ? "" : "hidden"}>Wochentag<select data-interval-weekday>${options(
-            [
-              ["1", "Montag"],
-              ["2", "Dienstag"],
-              ["3", "Mittwoch"],
-              ["4", "Donnerstag"],
-              ["5", "Freitag"],
-              ["6", "Samstag"],
-              ["0", "Sonntag"],
-            ],
-            String(entry.weekday ?? 1),
-          )}</select></label>
-          <label>Erstes Datum<input type="date" data-interval-start value="${esc(entry.startDate || "")}"></label>
+          <label>Gültig ab<input type="date" data-interval-start value="${esc(entry.startDate || "")}"></label>
           <button type="button" class="secondary" data-interval-action="up" aria-label="Intervall nach oben" ${index === 0 ? "disabled" : ""}>↑</button>
           <button type="button" class="secondary" data-interval-action="down" aria-label="Intervall nach unten" ${index === catalogue.length - 1 ? "disabled" : ""}>↓</button>
           <label>Bei Löschung zuweisen an<select data-interval-replace>${options([["", "Bitte auswählen"], ...intervalOptions().filter(([id]) => id !== entry.id)], "")}</select></label>
@@ -709,21 +711,25 @@ export function createControlRounds({
           <button type="button" class="secondary" data-interval-action="add" ${catalogue.length >= 30 ? "disabled" : ""}>+ Intervall</button></details>`;
     }
     const readIntervals = () =>
-      Array.from(fields.querySelectorAll("[data-interval-row]"), (row) => ({
-        id: row.dataset.intervalRow,
-        label: row.querySelector("[data-interval-label]").value,
-        every: Number(row.querySelector("[data-interval-every]").value),
-        unit: row.querySelector("[data-interval-unit]").value,
-        timing:
-          row.querySelector("[data-interval-unit]").value === "months"
-            ? row.querySelector("[data-interval-timing]").value
-            : row.querySelector("[data-interval-unit]").value === "weeks"
-              ? "weekday"
-              : "anchored",
-        weekday: Number(row.querySelector("[data-interval-weekday]").value),
-        ordinal: Number(row.querySelector("[data-interval-ordinal]").value),
-        startDate: row.querySelector("[data-interval-start]").value,
-      }));
+      Array.from(fields.querySelectorAll("[data-interval-row]"), (row) => {
+        const id = row.dataset.intervalRow;
+        const previous = catalogue.find((entry) => entry.id === id) || {};
+        const unit = row.querySelector("[data-interval-unit]").value;
+        const every = Number(row.querySelector("[data-interval-every]").value);
+        const week = Number(row.querySelector("[data-interval-week]").value);
+        const month = Number(row.querySelector("[data-interval-month]").value);
+        return {
+          ...previous,
+          id,
+          unit,
+          every,
+          label: row.querySelector("[data-interval-label]").value,
+          timing: unit === previous.unit ? previous.timing : "anchored",
+          week: unit === "months" && week ? week : undefined,
+          month: unit === "months" && every > 1 && month ? month : undefined,
+          startDate: row.querySelector("[data-interval-start]").value,
+        };
+      });
     showFields();
     if (copies.has(scope)) status.textContent = "Entwurf wiederhergestellt.";
 
@@ -755,20 +761,14 @@ export function createControlRounds({
       });
     };
     fields.onchange = (event) => {
-      if (
-        event.target.matches("[data-interval-unit], [data-interval-timing]")
-      ) {
+      if (event.target.matches("[data-interval-unit], [data-interval-every]")) {
         const row = event.target.closest("[data-interval-row]");
-        const unit = row.querySelector("[data-interval-unit]").value;
-        const ordinal =
-          unit === "months" &&
-          row.querySelector("[data-interval-timing]").value ===
-            "ordinal-weekday";
-        row.querySelector("[data-interval-timing-label]").hidden =
-          unit !== "months";
-        row.querySelector("[data-interval-ordinal-label]").hidden = !ordinal;
-        row.querySelector("[data-interval-weekday-label]").hidden =
-          unit !== "weeks" && !ordinal;
+        const monthly =
+          row.querySelector("[data-interval-unit]").value === "months";
+        row.querySelector("[data-interval-week-label]").hidden = !monthly;
+        row.querySelector("[data-interval-month-label]").hidden =
+          !monthly ||
+          Number(row.querySelector("[data-interval-every]").value) <= 1;
       }
       if (event.target.matches("[data-point-ash]"))
         event.target.closest("td").querySelector("[data-ash-badge]").hidden =

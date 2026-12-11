@@ -141,6 +141,27 @@ function plan(data, template, now = new Date(), selectedInterval) {
       ? rank <= longest
       : due <= today || (rank < longest && start <= today),
   );
+  const deadline = due.map((entry) => entry.due).sort()[0];
+  return {
+    title: selectedInterval
+      ? controlIntervalTitle(intervals[longest])
+      : intervals[longest].title || controlIntervalTitle(intervals[longest]),
+    interval: intervals[longest].label,
+    effectivePoints: plannedPoints(template, intervals, included),
+    due: deadline,
+    calendarDate: due.some((entry) => entry.due === deadline && entry.fixed)
+      ? deadline
+      : "",
+    count: included.length,
+    counts: intervals.map(
+      (_, rank) => included.filter((point) => point.rank === rank).length,
+    ),
+    intervalLabels: intervals.map(({ label }) => label),
+  };
+}
+
+function plannedPoints(template, intervals, included) {
+  const rankOf = (id) => intervals.findIndex((interval) => interval.id === id);
   const selected = new Set(included.map(({ point }) => point.id));
   const effectivePoints = [];
   let section;
@@ -163,105 +184,222 @@ function plan(data, template, now = new Date(), selectedInterval) {
       });
     }
   }
-  const deadline = due.map((entry) => entry.due).sort()[0];
+  return effectivePoints;
+}
+
+const priority = (interval) =>
+  interval.every * { days: 1, weeks: 7, months: 31 }[interval.unit];
+
+function stripHandbookColumn(template) {
+  const columns = template.columns || [];
+  const retained = columns.flatMap((label, index) =>
+    /^hinweis aus dem pflichtenheft$/i.test(label.trim()) ? [] : [index],
+  );
   return {
-    title: selectedInterval
-      ? controlIntervalTitle(intervals[longest])
-      : intervals[longest].title || controlIntervalTitle(intervals[longest]),
-    interval: intervals[longest].label,
-    effectivePoints,
-    due: deadline,
-    calendarDate: due.some((entry) => entry.due === deadline && entry.fixed)
-      ? deadline
-      : "",
+    ...template,
+    columns: retained.map((index) => columns[index]),
+    fixedColumns: retained.map(
+      (index) => template.fixedColumns?.[index] ?? false,
+    ),
+    points: template.points.map((point) =>
+      isRoundSection(point) || typeof point === "string"
+        ? point
+        : {
+            ...point,
+            cells: retained.map((index) => point.cells?.[index] || ""),
+          },
+    ),
+  };
+}
+
+function periodMatches(interval, start, week) {
+  const first = day(start);
+  if (!Number.isFinite(first.getTime()) || start > isoDate(shiftDays(week, 6)))
+    return false;
+  if (interval.unit === "weeks") {
+    const distance = (week - monday(first)) / (7 * 86400000);
+    return distance % interval.every === 0;
+  }
+  if (interval.unit === "days") {
+    const elapsed = Math.max(0, (week - first) / 86400000);
+    return (
+      shiftDays(first, Math.ceil(elapsed / interval.every) * interval.every) <=
+      shiftDays(week, 6)
+    );
+  }
+  const anchorMonth = interval.month ?? first.getUTCMonth() + 1;
+  const monthDifference =
+    (week.getUTCFullYear() - first.getUTCFullYear()) * 12 +
+    week.getUTCMonth() +
+    1 -
+    anchorMonth;
+  const occurrence = Math.floor((week.getUTCDate() - 1) / 7) + 1;
+  const ordinal =
+    interval.week ??
+    (interval.timing === "last-monday" || interval.ordinal === -1
+      ? 4
+      : (interval.ordinal ?? Math.min(4, Math.ceil(first.getUTCDate() / 7))));
+  return monthDifference % interval.every === 0 && occurrence === ordinal;
+}
+
+function weeklyPlan(template, week) {
+  const intervals = intervalsFor(template);
+  const end = isoDate(shiftDays(week, 6));
+  const active = template.points.flatMap((point) => {
+    if (!point.schedule || isAshTask(point)) return [];
+    const rank = intervals.findIndex(
+      ({ id }) => id === point.schedule.interval,
+    );
+    if (rank < 0) return [];
+    const interval = intervals[rank];
+    const start = interval.startDate || point.schedule.firstDue;
+    return start && start <= end ? [{ point, interval, rank, start }] : [];
+  });
+  const selected = active
+    .filter(({ interval, start }) => periodMatches(interval, start, week))
+    .sort(
+      (a, b) => priority(b.interval) - priority(a.interval) || b.rank - a.rank,
+    )[0];
+  if (!selected) return null;
+  const { interval } = selected;
+  const included = active.filter(
+    (item) => priority(item.interval) <= priority(interval),
+  );
+  return {
+    title: interval.title || controlIntervalTitle(interval),
+    interval: interval.label,
+    intervalId: interval.id,
+    effectivePoints: plannedPoints(template, intervals, included),
+    due: end,
+    weekStart: isoDate(week),
     count: included.length,
     counts: intervals.map(
-      (_, rank) => included.filter((point) => point.rank === rank).length,
+      (_, rank) => included.filter((item) => item.rank === rank).length,
     ),
     intervalLabels: intervals.map(({ label }) => label),
   };
 }
 
-function pending(data, siteId) {
-  return data.entries.find(
-    (entry) =>
-      entry.controlRoundPending === true &&
-      entry.siteId === siteId &&
-      entry.status !== "Erledigt",
-  );
+function pending(data, siteId, entryId) {
+  const open = (entry) =>
+    entry.controlRoundPending &&
+    entry.siteId === siteId &&
+    entry.status !== "Erledigt";
+  if (entryId)
+    return data.entries.find((entry) => entry.id === entryId && open(entry));
+  return data.entries
+    .filter(open)
+    .sort((a, b) =>
+      (b.controlWeekStart || b.dueDate || "").localeCompare(
+        a.controlWeekStart || a.dueDate || "",
+      ),
+    )[0];
+}
+
+function snapshot(template, plan) {
+  return {
+    ...plan,
+    templateVersion: template.version,
+    folderId: template.folderId,
+    columns: template.columns,
+    fixedColumns: template.fixedColumns,
+    askAsh: template.ashEnabled ?? template.points.some(isAshTask),
+  };
+}
+
+function createEntry(siteId, plan, template, now) {
+  const createdAt = now.toISOString();
+  return {
+    id: randomUUID(),
+    siteId,
+    plantId: "control-round",
+    controlRoundPending: true,
+    controlPointCount: plan.count,
+    ...(plan.weekStart
+      ? { controlWeekStart: plan.weekStart, controlIntervalId: plan.intervalId }
+      : {}),
+    controlFormSnapshot: snapshot(template, plan),
+    activity: "Kontrollrundgang",
+    title: plan.title,
+    description: `${controlPointCountLabel(plan.count)} im Kontrollrundgang. Das PDF wird nach dem Speichern unter «Dokumente» abgelegt.`,
+    status: "Pendenz",
+    priority: "Mittel",
+    dueDate: plan.due,
+    occurredAt: plan.weekStart ? plan.weekStart + "T12:00:00.000Z" : createdAt,
+    createdAt,
+    updatedAt: createdAt,
+    createdBy: "Cockpit",
+    createdByName: "Cockpit",
+    updatedByName: "Cockpit",
+    assigneeIds: [],
+    ccIds: [],
+    attachments: [],
+  };
 }
 
 function sync(state, sites, now = new Date()) {
   const { data } = state;
+  const today = swissDate.format(now);
+  const currentWeek = isoDate(monday(day(today)));
   let changed = false;
   for (const site of sites) {
-    const template = data.controlTemplates?.find(
+    const stored = data.controlTemplates?.find(
       (entry) =>
         entry.siteId === site.id &&
         entry.kind === standardControlTemplate &&
         !entry.id,
     );
-    const next =
-      !site.type && template?.points.some((point) => point.schedule)
-        ? plan(data, template, now)
-        : null;
-    const existing = pending(data, site.id);
-    if (!next) {
-      if (existing) {
-        data.entries = data.entries.filter((entry) => entry !== existing);
+    const previousWeek = data.controlScheduleWeeks?.[site.id];
+    if (site.type || !stored?.points.some((point) => point.schedule)) {
+      if (previousWeek && previousWeek < currentWeek) {
+        data.controlScheduleWeeks[site.id] = currentWeek;
         changed = true;
       }
       continue;
     }
-    const description = `${controlPointCountLabel(next.count)} im fälligen Rundgang. Das PDF wird nach dem Speichern unter «Dokumente» abgelegt.`;
-    if (existing) {
-      if (
-        existing.title !== next.title ||
-        existing.description !== description ||
-        existing.dueDate !== next.due ||
-        existing.controlCalendarDate !== next.calendarDate ||
-        existing.controlPointCount !== next.count
-      ) {
-        Object.assign(existing, {
-          title: next.title,
-          description,
-          dueDate: next.due,
-          controlCalendarDate: next.calendarDate,
-          controlPointCount: next.count,
-        });
+    if (previousWeek > currentWeek) continue;
+    const template = stripHandbookColumn(stored);
+    const entries = data.entries.filter(
+      (entry) => entry.controlRoundPending && entry.siteId === site.id,
+    );
+    const occupied = new Set(
+      entries.map((entry) => entry.controlWeekStart).filter(Boolean),
+    );
+    // On upgrade, the old planner had only one mutable open entry per site.
+    // Keep that entry and its ID, assignment, and original deadline.
+    for (const entry of entries) {
+      if (entry.controlFormSnapshot || entry.status === "Erledigt") continue;
+      const legacy = plan(data, template, now);
+      if (!legacy) continue;
+      const originalDate = day(entry.dueDate);
+      if (Number.isFinite(originalDate.getTime())) {
+        entry.controlWeekStart = isoDate(monday(originalDate));
+        legacy.weekStart = entry.controlWeekStart;
+        occupied.add(entry.controlWeekStart);
+      }
+      entry.controlFormSnapshot = snapshot(template, legacy);
+      changed = true;
+    }
+    const start =
+      previousWeek && previousWeek < currentWeek
+        ? shiftDays(day(previousWeek), 7)
+        : day(currentWeek);
+    for (
+      let week = start;
+      isoDate(week) <= currentWeek;
+      week = shiftDays(week, 7)
+    ) {
+      if (occupied.has(isoDate(week))) continue;
+      const planned = weeklyPlan(template, week);
+      if (planned) {
+        data.entries.push(createEntry(site.id, planned, template, now));
         changed = true;
       }
-      continue;
     }
-    const createdAt = now.toISOString();
-    const occurredAt =
-      next.due === swissDate.format(now)
-        ? createdAt
-        : next.due + "T06:00:00.000Z";
-    data.entries.push({
-      id: randomUUID(),
-      siteId: site.id,
-      plantId: "control-round",
-      controlRoundPending: true,
-      controlPointCount: next.count,
-      activity: "Kontrollrundgang",
-      title: next.title,
-      description,
-      status: "Pendenz",
-      priority: "Mittel",
-      dueDate: next.due,
-      controlCalendarDate: next.calendarDate,
-      occurredAt,
-      createdAt,
-      updatedAt: createdAt,
-      createdBy: "Cockpit",
-      createdByName: "Cockpit",
-      updatedByName: "Cockpit",
-      assigneeIds: [],
-      ccIds: [],
-      attachments: [],
-    });
-    changed = true;
+    if (previousWeek !== currentWeek) {
+      (data.controlScheduleWeeks ??= {})[site.id] = currentWeek;
+      changed = true;
+    }
   }
   return changed;
 }
@@ -283,6 +421,8 @@ function complete(entry, run, user) {
 
 module.exports = {
   plan,
+  weeklyPlan,
+  stripHandbookColumn,
   sync,
   pending,
   complete,
