@@ -20,7 +20,8 @@ let server;
   data.users = [
     { id: "main", name: "Hauptadmin", initials: "HA", role: "Admin" },
     { id: "admin2", name: "Admin Zwei", initials: "AZ", role: "Administrator" },
-    { id: "member", name: "Mitglied", initials: "MI", role: "WVM" },
+    { id: "member", name: "Mitglied", initials: "MI", role: "Leiter WVM" },
+    { id: "ewb", name: "Leiter EWB", initials: "EW", role: "Leiter EWB" },
     {
       id: "optout",
       name: "Ohne Mail",
@@ -89,7 +90,11 @@ let server;
     name: "Anleitung.pdf",
     folderId: null,
   };
-  await ok("files/" + generalId, "PUT", generalPdf, "member");
+  assert.equal(
+    (await call("files/" + generalId, "PUT", generalPdf, "member")).status,
+    403,
+  );
+  await ok("files/" + generalId, "PUT", generalPdf);
   const memberState = await ok("state", "GET", undefined, "member");
   memberState.data.documents.push(generalDocument);
   assert.equal((await call("state", "PUT", memberState, "member")).status, 403);
@@ -156,6 +161,35 @@ let server;
   );
   await ok("contacts/test", "PUT", c, "member");
   assert.equal(
+    (await call("contacts/test", "PUT", { ...c, version: 1 }, "ewb")).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call(
+        "contacts/foreign",
+        "PUT",
+        { ...c, organization: "EWB" },
+        "member",
+      )
+    ).status,
+    403,
+  );
+  const ewb = { ...c, organization: "EWB" };
+  await ok("contacts/ewb", "PUT", ewb, "ewb");
+  assert.equal(
+    (await call("contacts/ewb", "PUT", { ...c, version: 1 }, "member")).status,
+    403,
+  );
+  await ok("contacts/ewb", "DELETE", { version: 1 });
+  const otherNetwork = { ...c, organization: "moesli" };
+  assert.equal(
+    (await call("contacts/moesli", "PUT", otherNetwork, "member")).status,
+    403,
+  );
+  await ok("contacts/moesli", "PUT", otherNetwork);
+  await ok("contacts/moesli", "DELETE", { version: 1 });
+  assert.equal(
     (await ok("contacts", "GET", undefined, "member")).contacts[0].name,
     c.name,
   );
@@ -195,7 +229,7 @@ let server;
     "contacts/reorder-test",
     "PUT",
     { ...c, organization: "EWB" },
-    "member",
+    "ewb",
   );
   const order = { organization: "EWB", ids: ["reorder-test", "test"] };
   assert.equal(
@@ -207,7 +241,12 @@ let server;
     .contacts;
   assert.equal(orderedContacts.find((c) => c.id === "reorder-test").order, 0);
   assert.equal(orderedContacts.find((c) => c.id === "test").order, 1);
-  await ok("contacts/reorder-test", "DELETE", { version: 2 }, "member");
+  assert.equal(
+    (await call("contacts/reorder-test", "DELETE", { version: 2 }, "member"))
+      .status,
+    403,
+  );
+  await ok("contacts/reorder-test", "DELETE", { version: 2 });
   async function mutate(fn, who = "main", expected = 200) {
     const s = await ok("state", "GET", undefined, who);
     fn(s.data);

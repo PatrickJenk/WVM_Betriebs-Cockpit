@@ -123,7 +123,13 @@ function plan(data, template, now = new Date(), selectedInterval) {
             : last && last >= start
               ? nextDate(last, frequency, start)
               : start;
-      return { point, rank, start, due: next < start ? start : next };
+      return {
+        point,
+        rank,
+        start,
+        due: next < start ? start : next,
+        fixed: frequency.timing !== "anchored",
+      };
     });
   const due = schedule.filter(({ due }) => due <= today);
   const longest = selectedInterval
@@ -157,13 +163,17 @@ function plan(data, template, now = new Date(), selectedInterval) {
       });
     }
   }
+  const deadline = due.map((entry) => entry.due).sort()[0];
   return {
     title: selectedInterval
       ? controlIntervalTitle(intervals[longest])
       : intervals[longest].title || controlIntervalTitle(intervals[longest]),
     interval: intervals[longest].label,
     effectivePoints,
-    due: due.map((entry) => entry.due).sort()[0],
+    due: deadline,
+    calendarDate: due.some((entry) => entry.due === deadline && entry.fixed)
+      ? deadline
+      : "",
     count: included.length,
     counts: intervals.map(
       (_, rank) => included.filter((point) => point.rank === rank).length,
@@ -209,12 +219,14 @@ function sync(state, sites, now = new Date()) {
         existing.title !== next.title ||
         existing.description !== description ||
         existing.dueDate !== next.due ||
+        existing.controlCalendarDate !== next.calendarDate ||
         existing.controlPointCount !== next.count
       ) {
         Object.assign(existing, {
           title: next.title,
           description,
           dueDate: next.due,
+          controlCalendarDate: next.calendarDate,
           controlPointCount: next.count,
         });
         changed = true;
@@ -238,6 +250,7 @@ function sync(state, sites, now = new Date()) {
       status: "Pendenz",
       priority: "Mittel",
       dueDate: next.due,
+      controlCalendarDate: next.calendarDate,
       occurredAt,
       createdAt,
       updatedAt: createdAt,

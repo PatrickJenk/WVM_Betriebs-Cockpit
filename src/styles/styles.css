@@ -3018,8 +3018,7 @@ textarea {
   border-radius: 4px;
   overflow-wrap: anywhere;
 }
-.calendar-entry small,
-.calendar-entry-network {
+.calendar-entry small {
   display: block;
   font-size: 0.72rem;
 }
@@ -3051,9 +3050,6 @@ textarea {
 @media (max-width: 650px) {
   .calendar-week {
     grid-template-columns: 1fr;
-  }
-  .calendar-entry-network {
-    display: none;
   }
   .calendar-day,
   .calendar-weekday {

@@ -1,7 +1,12 @@
-import { canLead, isAdministrator } from "./roles.js";
+import {
+  canLead,
+  isAdministrator,
+  operationalRole,
+  operationalRoles,
+} from "./roles.js";
 export { isAdministrator } from "./roles.js";
 // Rollen und Formulare; Anmeldung und Berechtigungen prüft der Server.
-export const roles = ["Admin", "WVM", "EPC"];
+export const roles = operationalRoles;
 export function initializeAccounts(data) {
   if (data.accountVersion !== 2) {
     data.users = [
@@ -221,51 +226,21 @@ export function createAccounts({
   }
   function fields(account = {}) {
     const yesNo = (value) => options(["Ja", "Nein"], value ? "Ja" : "Nein");
-    const roles = [
-      ["roleUser", "User", account.userRole ?? true],
-      ["roleLeadership", "Leitung", canLead(account)],
-      ["roleAdmin", "Admin", isAdministrator(account)],
-    ];
     return `<label>Name<input name="accountName" value="${esc(account.name || "")}" required maxlength="100"></label>
       <label>E-Mail<input name="email" type="email" value="${esc(account.email || "")}" required maxlength="254"></label>
       <label>Kürzel / Benutzername<input name="initials" value="${esc(account.initials || "")}" required maxlength="5"></label>
       <label>Unternehmen<select name="company" required><option value="">Unternehmen auswählen</option>${options(["WVM", "EPC"], account.company)}</select></label>
-      <details class="account-role-picker full"><summary>Rollen</summary><fieldset aria-label="Rollen, mindestens eine auswählen">${roles.map(([name, label, checked]) => `<label class="check-label"><input name="${name}" type="checkbox" value="${label}" ${checked ? "checked" : ""}>${label}</label>`).join("")}</fieldset></details>
+      <label>Rolle<select name="role" required>${options(operationalRoles, operationalRole(account))}</select></label>
       ${account.id ? `<label>Aktiv<select name="active" required>${yesNo(account.active !== false)}</select></label>` : ""}`;
   }
-  function bindRolePicker(form) {
-    const picker = form.querySelector(".account-role-picker");
-    const update = () => {
-      const selected = [...picker.querySelectorAll("input:checked")].map(
-        (input) => input.value,
-      );
-      picker.querySelector("summary").textContent =
-        "Rollen · " + (selected.length ? selected.join(", ") : "Auswählen");
-    };
-    picker.onchange = update;
-    update();
-  }
-  function formData(form, feedback) {
+  function formData(form) {
     const f = form.elements;
-    if (
-      !f.roleUser.checked &&
-      !f.roleAdmin.checked &&
-      !f.roleLeadership.checked
-    ) {
-      const picker = form.querySelector(".account-role-picker");
-      picker.open = true;
-      f.roleUser.focus();
-      feedback.textContent = "Bitte mindestens eine Rolle auswählen.";
-      return null;
-    }
     return {
       name: f.accountName.value,
       initials: f.initials.value,
       email: f.email.value,
       company: f.company.value,
-      userRole: f.roleUser.checked,
-      admin: f.roleAdmin.checked,
-      leadership: f.roleLeadership.checked,
+      role: f.role.value,
       ...(f.active && { active: f.active.value === "Ja" }),
     };
   }
@@ -297,12 +272,11 @@ export function createAccounts({
       <form id="account-edit"><div class="form-body form-grid">${fields(account)}<p class="full" id="account-edit-error" role="alert"></p></div>
       <div class="modal-footer"><button type="button" class="secondary" id="account-back">Zurück</button><button class="primary" type="submit">Speichern</button></div></form>`);
     const form = document.querySelector("#account-edit");
-    bindRolePicker(form);
     document.querySelector("#account-back").onclick = () => manage();
     form.onsubmit = (event) => {
       event.preventDefault();
       const feedback = document.querySelector("#account-edit-error");
-      const values = formData(form, feedback);
+      const values = formData(form);
       if (!values) return;
       saveAccount(
         "/" + account.id,
@@ -330,7 +304,7 @@ export function createAccounts({
       <div class="account-list">${data.users
         .map(
           (u) =>
-            `<div class="account-row"><span class="avatar">${esc(u.initials)}</span><div><b>${esc(u.name)}</b><small>${esc([u.company, !u.backupAdmin && u.userRole !== false ? "User" : "", u.backupAdmin ? "Backup-Admin" : u.systemRole === "main" ? "Hauptadministrator" : isAdministrator(u) ? "Admin" : "", canLead(u) ? "Leitung" : "", u.active === false ? "Inaktiv" : "", delivery[u.invitationStatus]].filter(Boolean).join(" · "))}</small></div>${
+            `<div class="account-row"><span class="avatar">${esc(u.initials)}</span><div><b>${esc(u.name)}</b><small>${esc([u.company, !isAdministrator(u) ? operationalRole(u) : "", u.backupAdmin ? "Backup-Admin" : u.systemRole === "main" ? "Hauptadministrator" : isAdministrator(u) ? "Admin" : "", canLead(u) ? "Leitung" : "", u.active === false ? "Inaktiv" : "", delivery[u.invitationStatus]].filter(Boolean).join(" · "))}</small></div>${
               u.backupAdmin
                 ? ""
                 : `<button class="secondary" data-edit-user="${esc(u.id)}">Bearbeiten</button>
@@ -342,11 +316,10 @@ export function createAccounts({
       back,
     );
     const form = document.querySelector("#account-add");
-    bindRolePicker(form);
     const feedback = document.querySelector("#account-error");
     form.onsubmit = (event) => {
       event.preventDefault();
-      const values = formData(form, feedback);
+      const values = formData(form);
       if (!values) return;
       saveAccount(
         "",

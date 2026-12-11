@@ -8,7 +8,7 @@ gegebenenfalls WAL/SHM, `files/`, `secret.key` und `backups/`.
 
 | Bereich | Tatsächliche Speicherung |
 | --- | --- |
-| Benutzer, Betriebsrollen/Systemrechte, Logbuch, Dokumentreferenzen, Navigation, Anlagen | JSON in `state`, mit Revision und Transaktionen |
+| Benutzer, Betriebsrollen/Systemrechte, Logbuch, Dokumentreferenzen, Navigation, Anlagen, Tätigkeiten je Wärmeverbund | JSON in `state`, mit Revision und Transaktionen |
 | Kontrollblätter | `state.data.controlRoundBase` für gemeinsame Punkte, `state.data.controlTemplates` für Ergänzungen, Auswahlwerte und Ablage je Heizzentrale, `state.data.controlRuns` für gespeicherte Rundgänge |
 | Historische Kontrollblatt-Daten | Frühere Vorlagen und Notizen liegen weiterhin im State. Die Tabelle `control_logos` enthält Bilder früherer PDF-Fassungen. |
 | Passwörter | Gesalzene scrypt-Hashes im vorhandenen Benutzerobjekt |
@@ -31,6 +31,20 @@ einer fehlenden Datei aus den damaligen Rundgangsdaten erzeugen.
 Frühere Kontrollblätter behalten ihre damaligen Antwortwerte.
 
 ## Migrationen
+
+Der Tätigkeitskatalog liegt in `state.data.activities`. Beim ersten Lesen eines
+älteren Datenstands baut der Server ihn aus den Tätigkeiten vorhandener
+Logbucheinträge je Wärmeverbund auf. Der nächste erfolgreiche State-Speichervorgang
+speichert den Katalog. Einträge behalten ihren gespeicherten Tätigkeitstext,
+auch nach dem Umbenennen oder Entfernen aus dem Katalog. Bei leeren Verbünden
+pflegt ein Admin die Auswahlliste unter «Cockpit verwalten → Tätigkeiten».
+
+Alte WVM- und EPC-Konten erhalten die betrieblichen Grundrechte der Rolle User.
+Kontaktrechte erfordern die ausdrückliche Zuweisung von Leiter EWB oder Leiter WVM.
+Die Unternehmenszugehörigkeit und bestehende Zugriffe auf die Betriebsführung
+bleiben bestehen. Der Server ergänzt bei der nächsten Rundgangsplanung das
+Kalenderdatum für fest terminierte Rundgänge im State. Diese Erweiterungen
+benötigen keine zusätzlichen SQLite-Tabellen oder SQL-Migrationen.
 
 Das vorhandene Backend führt additive Tabellen-/Spaltenergänzungen beim Laden
 und bestimmte Vorlagen-/Rollenmigrationen beim Start bzw. API-Zugriff aus.

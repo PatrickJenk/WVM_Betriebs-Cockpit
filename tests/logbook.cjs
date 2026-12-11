@@ -14,6 +14,11 @@ const assert = require("node:assert/strict");
     },
   ];
   const user = data.users[0];
+  data.activities = [
+    { networkId: "marzili", name: "Kontrollrundgang mit Ascheleerung" },
+    { networkId: "marzili", name: "Störung" },
+    { networkId: "moesli", name: "Messung" },
+  ];
   const nodes = new Map(),
     field = (value) => ({ value, files: [], innerHTML: "" });
   const form = {
@@ -68,16 +73,33 @@ const assert = require("node:assert/strict");
     getState: () => ({ current: null }),
     isVisible: () => true,
   };
+  for (const role of ["Admin", "Leiter EWB", "Leiter WVM", "User"]) {
+    const people = {
+      ...data,
+      users: [...data.users, { id: "other", name: "Andere Person" }],
+    };
+    const logbook = createLogbook({
+      ...context,
+      data: people,
+      user: { ...user, role },
+      getState: () => ({ filters: {}, onlyOpen: true }),
+      selectFilter: (key, label, values) =>
+        key === "assignee" ? JSON.stringify(values) : "",
+    });
+    assert.match(logbook.logView([]), /Andere Person/);
+  }
   const api = createLogbook(context);
   api.entryForm();
   assert.ok(html.includes('name="networkId"'));
   assert.ok(html.includes('type="datetime-local"'));
-  assert.ok(html.includes("Kontrollrundgang ohne Ascheleerung"));
-  assert.ok(html.includes("Störung"));
+  assert.ok(!html.includes("Störung"));
   assert.doesNotMatch(html, /Priorität/);
   form.elements.networkId.value = "marzili";
   form.elements.networkId.onchange();
   assert.ok(form.elements.siteId.innerHTML.includes("holzikofen"));
+  assert.match(form.elements.activity.innerHTML, /Störung/);
+  assert.doesNotMatch(form.elements.activity.innerHTML, /Messung/);
+
   assert.ok(!form.elements.siteId.innerHTML.includes("lilien"));
   form.elements.siteId.value = "holzikofen";
   data.plants.find((p) => p.id === "holzikofen-1").active = false;
@@ -95,20 +117,19 @@ const assert = require("node:assert/strict");
   assert.ok(html.includes('name="title"'));
   user.role = "WVM";
   api.entryForm(entry.id);
-  assert.ok(!html.includes('name="siteId"'));
-  assert.ok(!html.includes('name="title"'));
+  assert.ok(html.includes('name="siteId"'));
+  assert.ok(html.includes('name="title"'));
   assert.ok(html.includes('name="status"'));
   assert.doesNotMatch(html, /name="priority"/);
   form.elements.description.value = "Zusatz";
   form.elements.occurredAt.value = "2026-11-16T12:55";
   await form.onsubmit({ preventDefault() {} });
   const edited = data.entries[0];
-  assert.ok(edited.description.startsWith("Feststellung"));
-  assert.ok(edited.description.includes("Zusatz"));
+  assert.equal(edited.description, "Zusatz");
   assert.equal(edited.occurredAt, "2026-11-16T11:55:00.000Z");
   assert.equal(edited.title, entry.title);
   api.entryForm(edited.id);
-  form.elements.description.value = "";
+  form.elements.description.value = "Zusatz";
   form.elements.status.value = "Pendenz";
   form.elements.activity.value = "Störung";
   await form.onsubmit({ preventDefault() {} });
@@ -233,6 +254,9 @@ const assert = require("node:assert/strict");
     setItem: (key, value) => calendarStorage.set(key, value),
   };
   const calendar = createLogbookCalendar({
+    author: () => "Person A",
+    responsibility: (entry) => entry.assigneeIds?.[0],
+    recipient: () => ({ name: "Person B" }),
     data: {
       entries: [
         {
@@ -240,6 +264,22 @@ const assert = require("node:assert/strict");
           dueDate: "2027-01-01",
           title: "Pumpentausch",
           activity: "Störung",
+          assigneeIds: ["person-b"],
+          siteId: "m",
+        },
+        {
+          id: "flexible-round",
+          title: "Periodischer Rundgang",
+          dueDate: "2027-01-01",
+          controlRoundPending: true,
+          siteId: "m",
+        },
+        {
+          id: "fixed-round",
+          title: "Terminierter Rundgang",
+          dueDate: "2027-01-01",
+          controlCalendarDate: "2027-01-01",
+          controlRoundPending: true,
           siteId: "m",
         },
         { id: "undated", title: "Ohne Fälligkeit", siteId: "m" },
@@ -264,7 +304,16 @@ const assert = require("node:assert/strict");
   assert.doesNotMatch(container.textContent, /Pumpentausch|Ohne Fälligkeit/);
   container.querySelector('[data-calendar-view="week"]').click();
   assert.match(container.textContent, /Pumpentausch/);
-  container.querySelector('[data-calendar-entry="check"]').click();
+  const card = container.querySelector('[data-calendar-entry="check"]');
+  assert.match(card.textContent, /Ersteller: Person A/);
+  assert.match(card.textContent, /Zu erledigen durch: Person B/);
+  assert.doesNotMatch(card.textContent, /Mösli|Störung/);
+  assert.equal(
+    container.querySelector('[data-calendar-entry="flexible-round"]'),
+    null,
+  );
+  assert.ok(container.querySelector('[data-calendar-entry="fixed-round"]'));
+  card.click();
   assert.equal(opened, "check");
   container.querySelector('[data-calendar-view="year"]').click();
   container.querySelector('[data-calendar-move="1"]').click();

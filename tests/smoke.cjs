@@ -384,7 +384,7 @@ const fs = require("node:fs"),
   assert.ok(!node("#content").innerHTML.includes('id="new-section"'));
   assert.ok(!node("#content").innerHTML.includes("data-edit-section="));
   assert.ok(!node("#app").innerHTML.includes("data-structure-kind="));
-  assert.ok(node("#content").innerHTML.includes('id="upload">'));
+  assert.ok(!node("#content").innerHTML.includes('id="upload">'));
   vm.runInContext("accounts.logout()", context);
   assert.match(node("#app").innerHTML, /login-form/);
   assert.equal(session.get("cockpit-account"), "signed-out");

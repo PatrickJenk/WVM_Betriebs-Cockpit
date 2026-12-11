@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
   );
   let rendered = 0;
-  for (const role of ["Admin", "WVM", "EPC"]) {
+  for (const role of ["Admin", "Leiter WVM", "Leiter EWB", "User"]) {
     for (const sid of [
       "eiger",
       "monbijou",
@@ -77,7 +77,21 @@ const assert = require("node:assert/strict");
       });
       api.bindDocs();
       state.filters.folder = undefined;
-      assert.ok(!api.documentsView().includes('id="upload" disabled'));
+      if (role !== "Admin") {
+        data.documents.push({
+          id: "legacy",
+          siteId: sid,
+          folderId: null,
+          name: "Alt.pdf",
+          uploadedById: user.id,
+          uploadedBy: user.initials,
+        });
+        const view = api.documentsView();
+        assert.match(view, /data-download="legacy"/);
+        assert.doesNotMatch(view, /id="upload"|data-rename=|data-delete=/);
+        continue;
+      }
+      assert.match(api.documentsView(), /id="upload"/);
       node("#upload").onclick();
       assert.ok(html.includes('name="folderId"'));
       state.filters.folder = "folder";
@@ -117,28 +131,6 @@ const assert = require("node:assert/strict");
         dataTransfer: { files: [], getData: () => row.dataset.dragDocument },
       });
       assert.equal(data.documents[0].folderId, "child");
-      if (role !== "Admin") {
-        const foreign = {
-          ...data.documents[0],
-          id: "admin-document",
-          name: "Admin.pdf",
-          folderId: "folder",
-          uploadedById: "admin",
-          uploadedBy: "ADM",
-        };
-        data.documents.push(foreign);
-        const view = api.documentsView();
-        assert.ok(view.includes('data-download="admin-document"'));
-        assert.ok(!view.includes('data-rename="admin-document"'));
-        assert.ok(!view.includes('data-delete="admin-document"'));
-        await target.ondrop({
-          preventDefault() {},
-          stopPropagation() {},
-          dataTransfer: { files: [], getData: () => foreign.id },
-        });
-        assert.equal(foreign.folderId, "folder");
-        data.documents = data.documents.filter((d) => d.id !== foreign.id);
-      }
       saves = false;
       await drop([{ name: "failed.pdf", type: "application/pdf", size: 2 }]);
       assert.equal(data.documents.length, 2);
@@ -152,7 +144,7 @@ const assert = require("node:assert/strict");
   }
   assert.ok(rendered > 0);
   console.log(
-    "Passed: file picker, direct drops, moving, uploader, failure cleanup for all roles and all sites; LAN UUID fallback.",
+    "Passed: file picker, direct drops, moving, uploader, failure cleanup for admins, read access for all roles and sites; LAN UUID fallback.",
   );
 })().catch((error) => {
   console.error(error);

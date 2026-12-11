@@ -8,12 +8,11 @@ import {
 } from "../services/mentions.js";
 import { isAdministrator } from "../auth/accounts.js";
 import {
-  archived as archivedEntry,
   canCorrectEntryTime,
   canDeleteEntry,
   logbookAttachmentBytes,
   logbookAttachmentCount,
-  roundActivities,
+  canCompleteEntry,
 } from "../services/entry-status.js";
 // Logbuch: Filter, Tabelle, Formular und Eintragsdetails.
 export function createLogbook(context) {
@@ -234,7 +233,20 @@ export function createLogbook(context) {
     let { current, filters, onlyOpen } = getState();
     const rows = filtered(entries);
     const archived = filters.status === "Erledigt";
-    const assigned = [...new Set(entries.map(responsibility).filter(Boolean))];
+    const assigned = [
+      ...new Set([
+        ...data.users
+          .filter((u) => u.active !== false && !u.backupAdmin)
+          .map((u) => u.id),
+        ...entries.map(responsibility).filter(Boolean),
+      ]),
+    ];
+    const activities = [
+      ...new Set([
+        ...(data.activities || []).map(({ name }) => name),
+        ...entries.map((entry) => entry.activity).filter(Boolean),
+      ]),
+    ].sort((a, b) => a.localeCompare(b, "de-CH"));
 
     return `<div class="panel-heading"><div><h2>${archived ? "Archiv · Erledigte Einträge" : current ? "Logbuch" : "Letzte Einträge"}</h2><p>${current ? "Alle Arbeiten und Beobachtungen an einem Ort." : "Aktuelle Betriebsdokumentation aus allen Standorten."}</p></div></div><div class="search-row"><label class="search">${icon("search")}<input id="search" aria-label="Logbuch durchsuchen" placeholder="Logbuch durchsuchen …" value="${esc(filters.search || "")}"></label><button class="secondary" id="reset">Filter zurücksetzen</button><button type="button" class="secondary" id="toggle-log-archive">${archived ? "Offene Arbeiten anzeigen" : "Archiv öffnen"}</button></div><div class="filters">${
       !current
@@ -272,7 +284,7 @@ export function createLogbook(context) {
             ? p.name
             : site(p.siteId).name + " · " + p.name,
         ]),
-    )}${selectFilter("status", "Status", ["Erledigt", "Pendenz", "In Bearbeitung"])}${selectFilter("activity", "Tätigkeit", roundActivities)}${selectFilter(
+    )}${selectFilter("status", "Status", ["Erledigt", "Pendenz", "In Bearbeitung"])}${selectFilter("activity", "Tätigkeit", activities)}${selectFilter(
       "author",
       "Ersteller",
       [...new Set(entries.map(author))].sort((a, b) =>
@@ -481,12 +493,10 @@ export function createLogbook(context) {
       entry = data.entries.find((e) => e.id === id);
     if (
       id &&
-      (!entry ||
-        !context.isVisible(entry) ||
-        (!isAdministrator(user) && archivedEntry(entry)))
+      (!entry || !context.isVisible(entry) || !canCorrectEntryTime(user, entry))
     )
       return;
-    const fullEdit = !!entry && !appendOnly && isAdministrator(user);
+    const fullEdit = !!entry && !appendOnly;
     const editableFields = !entry || fullEdit;
     const saved = formDraft(
       user.id,
@@ -501,6 +511,21 @@ export function createLogbook(context) {
     const dateField = `<label class="full">Ereignisdatum und Uhrzeit (Schweiz)<input name="occurredAt" type="datetime-local" required value="${esc(initialDate)}"></label>`;
     const sid = entry?.siteId || current || "";
     const nid = sid ? site(sid).heatNetworkId : "";
+    const activityOptions = (networkId, selected) => {
+      const names = (data.activities || [])
+        .filter((activity) => activity.networkId === networkId)
+        .map(({ name }) => name);
+      if (
+        networkId === nid &&
+        entry?.activity &&
+        !names.includes(entry.activity)
+      )
+        names.push(entry.activity);
+      return (
+        '<option value="">Keine Tätigkeit ausgewählt</option>' +
+        options(names, selected)
+      );
+    };
     const availablePlants = (siteId) =>
       data.plants.filter((p) => p.siteId === siteId && p.active && !p.deleted);
     const plantOptions = (siteId) => {
@@ -531,7 +556,7 @@ export function createLogbook(context) {
                 .map((s) => [s.id, s.name]),
               sid,
             )}</select></label>${dateField}<label class="full">Anlage<select name="plantId" required ${sid ? "" : "disabled"}><option value="">Bitte Anlage wählen</option>${plantOptions(sid)}</select></label><label class="full">Titel / Kurzbeschreibung<input name="title" required maxlength="300" value="${esc(entry?.title || "")}"></label>`
-      }<label class="full" ${appendOnly ? "hidden" : ""}>Tätigkeit<select name="activity"><option value="">Keine Tätigkeit ausgewählt</option>${options(roundActivities, entry?.activity)}</select></label><label class="full">${!editableFields ? "Beschreibung ergänzen" : "Beschreibung"}<span class="mentions-info">@Name schreiben, um Personen zu markieren.</span><textarea name="description" rows="4" ${editableFields ? "required" : ""} ${appendOnly ? 'maxlength="10000"' : ""} placeholder="${entry ? "Neue Feststellungen oder Arbeiten ergänzen …" : "Feststellungen, Arbeiten und Messwerte dokumentieren …"}">${fullEdit ? esc(entry.description) : ""}</textarea></label>${`<label class="full">Status<select name="status">${options(["Erledigt", "Pendenz", "In Bearbeitung"], entry?.status || "Erledigt")}</select></label>${!editableFields ? "" : `<div class="full form-grid pending-fields"><label>Fälligkeitsdatum (optional)<input name="dueDate" type="date" value="${esc(entry?.dueDate || "")}"></label><label class="full">Notiz / nächste Schritte<textarea name="nextSteps" rows="3">${esc(entry?.nextSteps || "")}</textarea></label></div>`}`}<label class="full">Anhänge (optional, bis zu 10 Dateien und insgesamt 2 GB)<input name="files" type="file" multiple></label>${fullEdit && entry.attachments?.length ? `<fieldset class="full"><legend>Bestehende Anhänge entfernen</legend>${entry.attachments.map((file) => `<label class="check-label"><input type="checkbox" data-remove-attachment value="${esc(file.id)}"> ${esc(file.name)}</label>`).join("")}</fieldset>` : ""}</div><p class="form-info">${fullEdit ? "Die ursprüngliche Erfassungszeit und die Urheberschaft bleiben erhalten." : entry ? "Die Ergänzung erhält einen eigenen Zeitstempel. Neue Schritte und die neue Fälligkeit gelten ab dem Speichern." : "Ereignisdatum und Uhrzeit können für nachträgliche Einträge angepasst werden."}</p><p id="form-error" role="alert"></p></div><div class="modal-footer"><button type="button" class="secondary cancel">Abbrechen</button><button class="primary" type="submit">${fullEdit ? "Änderungen speichern" : entry ? "Ergänzung speichern" : "Eintrag speichern"}</button></div></form>`,
+      }<label class="full" ${appendOnly ? "hidden" : ""}>Tätigkeit<select name="activity">${activityOptions(nid, entry?.activity)}</select></label><label class="full">${!editableFields ? "Beschreibung ergänzen" : "Beschreibung"}<span class="mentions-info">@Name schreiben, um Personen zu markieren.</span><textarea name="description" rows="4" ${editableFields ? "required" : ""} ${appendOnly ? 'maxlength="10000"' : ""} placeholder="${entry ? "Neue Feststellungen oder Arbeiten ergänzen …" : "Feststellungen, Arbeiten und Messwerte dokumentieren …"}">${fullEdit ? esc(entry.description) : ""}</textarea></label>${`<label class="full">Status<select name="status">${options(["Erledigt", "Pendenz", "In Bearbeitung"], entry?.status || "Erledigt")}</select></label>${!editableFields ? "" : `<div class="full form-grid pending-fields"><label>Fälligkeitsdatum (optional)<input name="dueDate" type="date" value="${esc(entry?.dueDate || "")}"></label><label class="full">Notiz / nächste Schritte<textarea name="nextSteps" rows="3">${esc(entry?.nextSteps || "")}</textarea></label></div>`}`}<label class="full">Anhänge (optional, bis zu 10 Dateien und insgesamt 2 GB)<input name="files" type="file" multiple></label>${fullEdit && entry.attachments?.length ? `<fieldset class="full"><legend>Bestehende Anhänge entfernen</legend>${entry.attachments.map((file) => `<label class="check-label"><input type="checkbox" data-remove-attachment value="${esc(file.id)}"> ${esc(file.name)}</label>`).join("")}</fieldset>` : ""}</div><p class="form-info">${fullEdit ? "Die ursprüngliche Erfassungszeit und die Urheberschaft bleiben erhalten." : entry ? "Die Ergänzung erhält einen eigenen Zeitstempel. Neue Schritte und die neue Fälligkeit gelten ab dem Speichern." : "Ereignisdatum und Uhrzeit können für nachträgliche Einträge angepasst werden."}</p><p id="form-error" role="alert"></p></div><div class="modal-footer"><button type="button" class="secondary cancel">Abbrechen</button><button class="primary" type="submit">${fullEdit ? "Änderungen speichern" : entry ? "Ergänzung speichern" : "Eintrag speichern"}</button></div></form>`,
     );
     const form = $("#entry-form"),
       fields = form.elements;
@@ -608,6 +633,7 @@ export function createLogbook(context) {
           );
         fields.siteId.disabled = !fields.networkId.value;
         refreshPlants();
+        fields.activity.innerHTML = activityOptions(fields.networkId.value);
       };
       fields.siteId.onchange = refreshPlants;
       const toggle = () =>
@@ -875,7 +901,7 @@ export function createLogbook(context) {
       controlPendingDetail(e);
       return;
     }
-    const mayEdit = isAdministrator(user) || !archivedEntry(e);
+    const mayEdit = canCorrectEntryTime(user, e);
     const mayDelete = canDeleteEntry(user, e);
     show(
       `<div class="modal-heading"><div><div class="eyebrow">${esc(site(e.siteId).name)} · ${esc([plant(e.plantId), e.activity].filter(Boolean).join(" · "))}</div><h2>${esc(e.title)}</h2></div><button class="close icon-button" aria-label="Schliessen">✕</button></div><div class="form-body"><div class="detail-meta">${badges(e)}</div><p class="muted">${fmt(e.occurredAt)} · ${time(e.occurredAt)} Uhr · Erfasst von ${esc(e.createdByName || data.users.find((u) => u.initials === e.createdBy)?.name || e.createdBy)}<br>Ersteller und Bearbeiter: ${person(e)}<br>Zuletzt ergänzt: ${esc(e.updatedByName || editor(e))} · ${fmt(e.updatedAt)} ${time(e.updatedAt)}</p>${
@@ -884,7 +910,7 @@ export function createLogbook(context) {
               .map((p) => esc(p.name))
               .join(", ")}</p>`
           : ""
-      }<h3>Dokumentation</h3><p class="prewrap">${esc(e.description)}</p>${e.dueDate ? `<p><b>Fällig:</b> ${fmt(e.dueDate + "T12:00:00")}</p>` : ""}${e.nextSteps ? `<h3>Nächste Schritte</h3><p class="prewrap">${esc(e.nextSteps)}</p>` : ""}${e.followUps?.length ? `<h3>Ergänzungen</h3><ol class="entry-followups">${e.followUps.map((update) => `<li><b>${esc(update.author)} · ${esc(fmt(update.at))} ${esc(time(update.at))}</b>${update.note ? `<p class="prewrap">${esc(update.note)}</p>` : ""}${update.steps ? `<p class="prewrap"><b>Nächste Schritte:</b> ${esc(update.steps)}</p>` : ""}${update.previousSteps && update.steps && update.previousSteps !== update.steps ? `<p class="prewrap"><b>Bisherige Schritte:</b> ${esc(update.previousSteps)}</p>` : ""}${update.previousDueDate !== update.dueDate ? `<p>Fälligkeit: ${esc(update.previousDueDate ? fmt(update.previousDueDate + "T12:00:00") : "—")} → ${esc(update.dueDate ? fmt(update.dueDate + "T12:00:00") : "—")}</p>` : ""}</li>`).join("")}</ol>` : ""}${e.attachments?.length ? `<h3>Anhänge</h3>${e.attachments.map((a) => `<button class="secondary attachment" data-file="${a.id}">${icon("file")} ${esc(a.name)}</button>`).join("")}` : ""}${isAdministrator(user) ? `<details class="history"><summary>Änderungsverlauf (${e.history?.length || 0})</summary><p>Erstellt am ${fmt(e.createdAt)} · ${time(e.createdAt)} · ${esc(e.createdBy)}</p>${(e.history || []).map((h) => `<p>${fmt(h.at)} · ${time(h.at)} · ${esc(h.name || h.by)}<br>Vorher: ${esc(h.status)} · ${esc(h.title)}${h.occurredAt ? ` · Ereignis: ${esc(fmt(h.occurredAt))} ${esc(time(h.occurredAt))}` : ""}</p>`).join("")}</details>` : ""}</div><div class="modal-footer">${mayDelete ? '<button class="danger-button" id="delete-entry">Eintrag löschen</button>' : ""}${mayEdit ? '<button class="secondary" id="edit">Eintrag ergänzen</button>' : ""}${mayEdit && e.status !== "Erledigt" ? '<button class="primary" id="complete">' + icon("check") + " Als erledigt markieren</button>" : ""}</div>`,
+      }<h3>Dokumentation</h3><p class="prewrap">${esc(e.description)}</p>${e.dueDate ? `<p><b>Fällig:</b> ${fmt(e.dueDate + "T12:00:00")}</p>` : ""}${e.nextSteps ? `<h3>Nächste Schritte</h3><p class="prewrap">${esc(e.nextSteps)}</p>` : ""}${e.followUps?.length ? `<h3>Ergänzungen</h3><ol class="entry-followups">${e.followUps.map((update) => `<li><b>${esc(update.author)} · ${esc(fmt(update.at))} ${esc(time(update.at))}</b>${update.note ? `<p class="prewrap">${esc(update.note)}</p>` : ""}${update.steps ? `<p class="prewrap"><b>Nächste Schritte:</b> ${esc(update.steps)}</p>` : ""}${update.previousSteps && update.steps && update.previousSteps !== update.steps ? `<p class="prewrap"><b>Bisherige Schritte:</b> ${esc(update.previousSteps)}</p>` : ""}${update.previousDueDate !== update.dueDate ? `<p>Fälligkeit: ${esc(update.previousDueDate ? fmt(update.previousDueDate + "T12:00:00") : "—")} → ${esc(update.dueDate ? fmt(update.dueDate + "T12:00:00") : "—")}</p>` : ""}</li>`).join("")}</ol>` : ""}${e.attachments?.length ? `<h3>Anhänge</h3>${e.attachments.map((a) => `<button class="secondary attachment" data-file="${a.id}">${icon("file")} ${esc(a.name)}</button>`).join("")}` : ""}${isAdministrator(user) ? `<details class="history"><summary>Änderungsverlauf (${e.history?.length || 0})</summary><p>Erstellt am ${fmt(e.createdAt)} · ${time(e.createdAt)} · ${esc(e.createdBy)}</p>${(e.history || []).map((h) => `<p>${fmt(h.at)} · ${time(h.at)} · ${esc(h.name || h.by)}<br>Vorher: ${esc(h.status)} · ${esc(h.title)}${h.occurredAt ? ` · Ereignis: ${esc(fmt(h.occurredAt))} ${esc(time(h.occurredAt))}` : ""}</p>`).join("")}</details>` : ""}</div><div class="modal-footer">${mayDelete ? '<button class="danger-button" id="delete-entry">Eintrag löschen</button>' : ""}${mayEdit ? '<button class="secondary" id="append-entry">Eintrag ergänzen</button><button class="secondary" id="edit">Eintrag bearbeiten</button>' : ""}${canCompleteEntry(user, e) ? '<button class="primary" id="complete">' + icon("check") + " Als erledigt markieren</button>" : ""}</div>`,
     );
     if (mayDelete) $("#delete-entry").onclick = () => removeEntry(id);
     if (responsibility(e) || copies(e).length)
@@ -902,6 +928,11 @@ export function createLogbook(context) {
       );
     if (mayEdit)
       $("#edit").onclick = () => {
+        modal.close();
+        entryForm(id);
+      };
+    if ($("#append-entry"))
+      $("#append-entry").onclick = () => {
         modal.close();
         entryForm(id, true);
       };
@@ -1009,6 +1040,6 @@ export function createLogbook(context) {
     bindFilters,
     entryForm,
     entryDetail,
-    ...createLogbookCalendar(context),
+    ...createLogbookCalendar({ ...context, author, recipient, responsibility }),
   };
 }

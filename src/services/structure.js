@@ -118,7 +118,13 @@ export function structureImpact(data, kind, id) {
 export function removeStructureItem(data, kind, id) {
   const impact = structureImpact(data, kind, id),
     st = data.structure;
-  if (kind === "networks") st.networks = st.networks.filter((n) => n.id !== id);
+  if (kind === "networks") {
+    st.networks = st.networks.filter((n) => n.id !== id);
+    if (data.activities)
+      data.activities = data.activities.filter(
+        (activity) => activity.networkId !== id,
+      );
+  }
   st.groups = st.groups.filter((g) => !impact.groups.has(g.id));
   st.sites = st.sites.filter((s) => !impact.sites.has(s.id));
   st.sections = st.sections.filter((s) => !impact.sections.has(s.id));

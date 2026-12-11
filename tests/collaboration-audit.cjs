@@ -283,7 +283,7 @@ let server;
     "contacts/images",
     "POST",
     png,
-    (u) => (u.leadership = false),
+    (u) => (u.role = "User"),
   );
   const before = store.read().data,
     plant = before.plants.find((p) => p.active && !p.deleted);

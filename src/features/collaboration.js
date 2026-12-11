@@ -1,6 +1,12 @@
 import { repository, authHeaders } from "../services/repository.js";
 import { uuid } from "../services/ids.js";
-import { canLead, canManageMain, isAdministrator } from "../auth/roles.js";
+import {
+  canManageContacts,
+  canManageMain,
+  isAdministrator,
+  operationalRole,
+  operationalRoles,
+} from "../auth/roles.js";
 export function createCollaboration({
   data,
   user,
@@ -18,24 +24,30 @@ export function createCollaboration({
   const field = (name, label, value = "", type = "text") =>
     `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" maxlength="500"></label>`;
   const header = (title) =>
-    `<div class="modal-heading"><h2>${title}</h2><button type="button" class="close icon-button" aria-label="Schliessen">×</button></div>`;
+    `<div class="modal-heading"><h2>${esc(title)}</h2><button type="button" class="close icon-button" aria-label="Schliessen">×</button></div>`;
   const error = (e) => {
     const p = document.querySelector("#extension-error");
     if (p) p.textContent = e.message;
     else toast(e.message);
   };
+  let organizations = [
+    { id: "WVM", name: "Wärmeverbund Marzili Bern AG" },
+    { id: "EWB", name: "Energie Wasser Bern" },
+  ];
   function contacts() {
     const root = document.querySelector("#content");
     const previousQuery =
       document.querySelector("#contact-search")?.value || "";
     let list;
     try {
-      list = call("GET", "contacts").contacts;
+      const result = call("GET", "contacts");
+      list = result.contacts;
+      organizations = result.organizations || organizations;
     } catch (e) {
       root.textContent = e.message;
       return;
     }
-    root.innerHTML = `<div class="page-heading"><h1>Betriebspersonal</h1>${canLead(user) ? '<button class="primary" id="contact-add">+ Neuer Kontakt</button>' : ""}</div><label>Kontakte durchsuchen<input id="contact-search" type="search" placeholder="Name, Funktion, E-Mail oder Erreichbarkeit"></label><div id="contact-groups"></div>`;
+    root.innerHTML = `<div class="page-heading"><h1>Betriebspersonal</h1>${canManageContacts(user) ? '<button class="primary" id="contact-add">+ Neuer Kontakt</button>' : ""}</div><label>Kontakte durchsuchen<input id="contact-search" type="search" placeholder="Name, Funktion, E-Mail oder Erreichbarkeit"></label><div id="contact-groups"></div>`;
     document.querySelector("#contact-search").value = previousQuery;
     const ordered = (org) =>
       list
@@ -49,13 +61,15 @@ export function createCollaboration({
       const query = document
         .querySelector("#contact-search")
         .value.toLocaleLowerCase("de-CH");
-      document.querySelector("#contact-groups").innerHTML = [
-        ["WVM", "WVM – Wärmeverbund Marzili Bern AG"],
-        ["EWB", "EWB – Energie Wasser Bern"],
-      ]
+      document.querySelector("#contact-groups").innerHTML = organizations
+        .filter(
+          ({ id }) =>
+            ["WVM", "EWB"].includes(id) ||
+            list.some((contact) => contact.organization === id),
+        )
         .map(
-          ([org, title]) =>
-            `<section class="contact-section"><h2>${title}</h2><div class="table-wrap"><table class="contact-table"><thead><tr><th>Person</th><th>Funktion / Zuständigkeit</th><th>E-Mail</th><th>Telefon</th><th>Erreichbarkeit</th>${admin() || canLead(user) ? "<th>Verwalten</th>" : ""}</tr></thead><tbody>${
+          ({ id: org, name }) =>
+            `<section class="contact-section"><h2>${esc(["WVM", "EWB"].includes(org) ? org + " – " + name : name)}</h2><div class="table-wrap"><table class="contact-table"><thead><tr><th>Person</th><th>Funktion / Zuständigkeit</th><th>E-Mail</th><th>Telefon</th><th>Erreichbarkeit</th>${canManageContacts(user, org) ? "<th>Verwalten</th>" : ""}</tr></thead><tbody>${
               ordered(org)
                 .filter(
                   (c) =>
@@ -67,7 +81,7 @@ export function createCollaboration({
                 )
                 .map(
                   (c) =>
-                    `<tr><td><div class="contact-person">${c.imageId ? `<img class="contact-photo" alt="Profilbild ${esc(c.name)}" src="/api/contacts/images/${encodeURIComponent(c.imageId)}">` : `<span class="contact-photo avatar">${esc(c.name.slice(0, 2))}</span>`}<strong>${esc(c.name)}</strong></div></td><td>${esc(c.function)}</td><td><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></td><td><a href="tel:${esc(c.phone.replace(/[^+\d]/g, ""))}">${esc(c.phone)}</a></td><td>${esc(c.availability)}</td>${admin() || canLead(user) ? `<td>${admin() ? `<button type="button" data-contact-move="-1" data-contact-id="${esc(c.id)}" aria-label="Kontakt nach oben" ${query ? "disabled" : ""}>↑</button> <button type="button" data-contact-move="1" data-contact-id="${esc(c.id)}" aria-label="Kontakt nach unten" ${query ? "disabled" : ""}>↓</button> ` : ""}${canLead(user) ? `<button class="secondary" data-contact-edit="${esc(c.id)}">Bearbeiten</button> <button class="danger-button" data-contact-delete="${esc(c.id)}">Löschen</button>` : ""}</td>` : ""}</tr>`,
+                    `<tr><td><div class="contact-person">${c.imageId ? `<img class="contact-photo" alt="Profilbild ${esc(c.name)}" src="/api/contacts/images/${encodeURIComponent(c.imageId)}">` : `<span class="contact-photo avatar">${esc(c.name.slice(0, 2))}</span>`}<strong>${esc(c.name)}</strong></div></td><td>${esc(c.function)}</td><td><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></td><td><a href="tel:${esc(c.phone.replace(/[^+\d]/g, ""))}">${esc(c.phone)}</a></td><td>${esc(c.availability)}</td>${canManageContacts(user, org) ? `<td>${admin() ? `<button type="button" data-contact-move="-1" data-contact-id="${esc(c.id)}" aria-label="Kontakt nach oben" ${query ? "disabled" : ""}>↑</button> <button type="button" data-contact-move="1" data-contact-id="${esc(c.id)}" aria-label="Kontakt nach unten" ${query ? "disabled" : ""}>↓</button> ` : ""}<button class="secondary" data-contact-edit="${esc(c.id)}">Bearbeiten</button> ${admin() ? `<button class="danger-button" data-contact-delete="${esc(c.id)}">Löschen</button>` : ""}</td>` : ""}</tr>`,
                 )
                 .join("") ||
               `<tr><td colspan="6">Keine Kontakte gefunden.</td></tr>`
@@ -116,13 +130,21 @@ export function createCollaboration({
       );
     };
     document.querySelector("#contact-search").oninput = draw;
-    if (canLead(user))
+    if (canManageContacts(user))
       document.querySelector("#contact-add").onclick = () => contactForm();
     draw();
   }
   function contactForm(c = {}) {
     show(
-      `<form id="contact-form">${header(c.id ? "Kontakt bearbeiten" : "Neuer Kontakt")}<div class="form-body form-grid"><label>Organisation<select name="organization"><option value="WVM">WVM</option><option value="EWB" ${c.organization === "EWB" ? "selected" : ""}>EWB</option></select></label>${field("name", "Vorname und Nachname", c.name)}${field("function", "Funktion / Zuständigkeit", c.function)}${field("email", "E-Mail-Adresse", c.email, "email")}${field("phone", "Telefonnummer", c.phone, "tel")}${field("availability", "Erreichbarkeit", c.availability)}<label>Profilbild (PNG, JPEG, WebP, max. 2 MB)<input name="photo" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="check-label"><input name="removePhoto" type="checkbox">Profilbild entfernen</label><p id="extension-error" role="alert"></p></div><div class="modal-footer"><button class="primary">Speichern</button></div></form>`,
+      `<form id="contact-form">${header(c.id ? "Kontakt bearbeiten" : "Neuer Kontakt")}<div class="form-body form-grid"><label>Organisation<select name="organization">${organizations
+        .filter(({ id }) => canManageContacts(user, id))
+        .map(
+          ({ id }) =>
+            `<option value="${esc(id)}" ${c.organization === id ? "selected" : ""}>${esc(["WVM", "EWB"].includes(id) ? id : name)}</option>`,
+        )
+        .join(
+          "",
+        )}</select></label>${field("name", "Vorname und Nachname", c.name)}${field("function", "Funktion / Zuständigkeit", c.function)}${field("email", "E-Mail-Adresse", c.email, "email")}${field("phone", "Telefonnummer", c.phone, "tel")}${field("availability", "Erreichbarkeit", c.availability)}<label>Profilbild (PNG, JPEG, WebP, max. 2 MB)<input name="photo" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="check-label"><input name="removePhoto" type="checkbox">Profilbild entfernen</label><p id="extension-error" role="alert"></p></div><div class="modal-footer"><button class="primary">Speichern</button></div></form>`,
     );
     const f = document.querySelector("#contact-form");
     for (const fieldName of [
@@ -247,7 +269,7 @@ export function createCollaboration({
     const manageRoles =
       can("roles") && (u.systemRole !== "main" || canManageMain(user));
     show(
-      `<form id="account-details">${header("Benutzereinstellungen: " + esc(u.name))}<div class="form-body form-grid">${field("email", "E-Mail-Adresse", u.email, "email")}<label class="check-label"><input name="notificationsEnabled" type="checkbox" ${u.notificationsEnabled !== false ? "checked" : ""}>E-Mail-Benachrichtigungen aktivieren</label>${manageRoles ? `<label>Betriebsrolle<select name="role">${["Admin", "Administrator", "WVM", "EPC"].map((r) => `<option ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></label><label>Systemrolle<select name="systemRole"><option value="user">Benutzer</option><option value="admin" ${adminUser(u) ? "selected" : ""}>Administrator</option>${canManageMain(user) ? `<option value="main" ${u.systemRole === "main" ? "selected" : ""}>Hauptadministrator</option>` : ""}</select></label><label class="check-label"><input name="smtp" type="checkbox" ${u.systemPermissions?.includes("smtp") ? "checked" : ""}>SMTP-Konfiguration erlauben</label><label class="check-label"><input name="roles" type="checkbox" ${u.systemPermissions?.includes("roles") ? "checked" : ""}>Rollenverwaltung erlauben</label>` : `<p>Rolle: ${esc(u.systemRole === "main" ? "Hauptadministrator" : u.role)}</p>`}<p>WVM/EPC bestimmen weiterhin die betrieblichen Zugriffsrechte. Administratoren besitzen die bestehenden Verwaltungsrechte.</p><p id="extension-error" role="alert"></p></div><div class="modal-footer"><button class="primary">Speichern</button></div></form>`,
+      `<form id="account-details">${header("Benutzereinstellungen: " + esc(u.name))}<div class="form-body form-grid">${field("email", "E-Mail-Adresse", u.email, "email")}<label class="check-label"><input name="notificationsEnabled" type="checkbox" ${u.notificationsEnabled !== false ? "checked" : ""}>E-Mail-Benachrichtigungen aktivieren</label>${manageRoles ? `<label>Betriebsrolle<select name="role">${operationalRoles.map((r) => `<option ${operationalRole(u) === r ? "selected" : ""}>${r}</option>`).join("")}</select></label><label>Systemrolle<select name="systemRole"><option value="user">Benutzer</option><option value="admin" ${adminUser(u) ? "selected" : ""}>Administrator</option>${canManageMain(user) ? `<option value="main" ${u.systemRole === "main" ? "selected" : ""}>Hauptadministrator</option>` : ""}</select></label><label class="check-label"><input name="smtp" type="checkbox" ${u.systemPermissions?.includes("smtp") ? "checked" : ""}>SMTP-Konfiguration erlauben</label><label class="check-label"><input name="roles" type="checkbox" ${u.systemPermissions?.includes("roles") ? "checked" : ""}>Rollenverwaltung erlauben</label>` : `<p>Rolle: ${esc(u.systemRole === "main" ? "Hauptadministrator" : operationalRole(u))}</p>`}<p>Die Betriebsrolle bestimmt die Rechte im Logbuch, in der Dokumentation und beim Betriebspersonal.</p><p id="extension-error" role="alert"></p></div><div class="modal-footer"><button class="primary">Speichern</button></div></form>`,
       back,
     );
     const f = document.querySelector("#account-details");
@@ -259,15 +281,15 @@ export function createCollaboration({
         u.email = f.elements.email.value;
         u.notificationsEnabled = f.elements.notificationsEnabled.checked;
         if (manageRoles) {
-          u.role = f.elements.role.value;
+          if (f.elements.role.value !== operationalRole(u))
+            u.role = f.elements.role.value;
           u.systemRole = f.elements.systemRole.value;
           if (
             (u.systemRole === "main" || u.systemRole === "admin") &&
             !adminUser(u)
           )
             u.role = "Administrator";
-          else if (u.systemRole === "user" && adminUser(u))
-            u.role = ["WVM", "EPC"].includes(u.company) ? u.company : "WVM";
+          else if (u.systemRole === "user" && adminUser(u)) u.role = "User";
           u.systemPermissions = ["smtp", "roles"].filter(
             (p) => f.elements[p].checked,
           );

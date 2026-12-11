@@ -846,6 +846,17 @@ async function call(url, method = "GET", payload, token) {
   );
   corrected.occurredAt = "2026-01-06T11:30:00.000Z";
   corrected.activity = "Kontrollrundgang ohne Ascheleerung";
+  adminCorrection.data.activities.push({
+    networkId: "demo-other",
+    name: corrected.activity,
+  });
+  assert.equal(
+    (await call("/api/state", "PUT", adminCorrection, admin)).status,
+    400,
+  );
+  adminCorrection.data.activities[
+    adminCorrection.data.activities.length - 1
+  ].networkId = "demo-net";
   const correctionResult = await save(adminCorrection);
   const savedCorrection = correctionResult.data.entries.find(
     (entry) => entry.id === "demo-entry",
@@ -908,6 +919,9 @@ async function call(url, method = "GET", payload, token) {
   const { createLogbookCalendar } =
     await import("../src/features/logbook-calendar.js");
   const calendar = createLogbookCalendar({
+    author: (entry) => entry.createdByName,
+    responsibility: () => "",
+    recipient: () => ({ name: "" }),
     data: state.data,
     user: { id: state.accountId },
     esc: String,

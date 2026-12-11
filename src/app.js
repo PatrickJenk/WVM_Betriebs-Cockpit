@@ -270,6 +270,7 @@ function shell() {
         structure,
         accounts,
         collaboration,
+        activities: admin.activities,
       }).open();
   render();
 }
@@ -829,6 +830,7 @@ const accounts = createAccounts({
   },
 });
 const admin = createAdministration({
+  networks,
   getState,
   data,
   user,

@@ -5,13 +5,17 @@ const { isDeepStrictEqual } = require("node:util");
 const security = require("./server-security.cjs");
 const collaboration = require("./server-collaboration.cjs");
 const controlSchedule = require("./server-control-schedule.cjs");
-const { isAdministrator: admin } = require("./src/auth/roles.js");
+const {
+  isAdministrator: admin,
+  canLead,
+  operationalRoles,
+} = require("./src/auth/roles.js");
 const {
   canCorrectEntryTime,
   canDeleteEntry,
+  canCompleteEntry,
   logbookAttachmentBytes,
   logbookAttachmentCount,
-  roundActivities,
 } = require("./src/services/entry-status.js");
 const {
   controlSheetTab,
@@ -30,14 +34,6 @@ try {
 } catch (e) {
   if (e.code !== "EEXIST") throw e;
 }
-const owner = (u, d) =>
-  admin(u) ||
-  (!d.controlRun &&
-    !["Admin", "Administrator"].includes(d.uploadedByRole) &&
-    d.uploadedById !== "admin" &&
-    d.uploadedByName !== "WVM-admin" &&
-    d.uploadedBy !== "ADM" &&
-    (d.uploadedById ? d.uploadedById === u.id : d.uploadedBy === u.initials));
 const read = security.read;
 const hash = security.hashPassword;
 const matches = (p, h) => {
@@ -181,6 +177,20 @@ function matchesClientEntry(input, stored, users, includeHistory) {
     JSON.parse(JSON.stringify(entryForClient(stored, users, includeHistory))),
   );
 }
+function initializeActivities(data) {
+  const sites = new Map(
+    data.structure.sites.map((site) => [site.id, site.heatNetworkId]),
+  );
+  const names = new Map();
+  for (const entry of data.entries) {
+    const networkId = sites.get(entry.siteId);
+    const name =
+      typeof entry.activity === "string" ? entry.activity.trim() : "";
+    if (networkId && name && name.length <= 120 && !entry.controlRoundPending)
+      names.set(JSON.stringify([networkId, name]), { networkId, name });
+  }
+  return [...names.values()];
+}
 function visible(state, u) {
   if (!u)
     return {
@@ -198,6 +208,7 @@ function visible(state, u) {
     };
   const data = structuredClone(state.data);
   data.structure ??= defaultStructure();
+  data.activities ??= initializeActivities(data);
   if (u.mustChangePassword)
     return {
       revision: state.revision,
@@ -335,7 +346,7 @@ function validate(data) {
       u.name.length > 100 ||
       typeof u.initials !== "string" ||
       !/^[\p{L}\p{N}]{1,5}$/u.test(u.initials) ||
-      !["Admin", "Administrator", "WVM", "EPC"].includes(u.role)
+      !["Administrator", "WVM", "EPC", ...operationalRoles].includes(u.role)
     )
       throw security.error("Ungültiger Benutzer.");
     const name = u.name.trim().toLowerCase(),
@@ -393,6 +404,19 @@ function loginName(value) {
   return value.trim().normalize("NFC").toLowerCase();
 }
 function accountFields(input, users, existing) {
+  const explicitRole = input.role !== undefined;
+  if (explicitRole) {
+    if (!operationalRoles.includes(input.role))
+      throw security.error("Ungültige Rolle.");
+    input = {
+      ...input,
+      admin: input.role === "Admin",
+      leadership:
+        existing?.leadership ??
+        (existing?.role === "WVM" || input.role === "Admin"),
+      userRole: true,
+    };
+  }
   const name = typeof input.name === "string" ? input.name.trim() : "";
   const initials =
     typeof input.initials === "string"
@@ -441,7 +465,11 @@ function accountFields(input, users, existing) {
       ? admin(existing)
         ? existing.role
         : "Admin"
-      : input.company,
+      : explicitRole
+        ? input.role
+        : existing?.role?.startsWith("Leiter ")
+          ? existing.role
+          : input.company,
     leadership: input.leadership,
     active: existing ? input.active : true,
   };
@@ -1072,6 +1100,40 @@ module.exports = async function api(req, res) {
         before.structure ??= defaultStructure();
         next.structure ??= structuredClone(before.structure);
         validateStructure(next.structure);
+        const previousActivities =
+          before.activities ?? initializeActivities(before);
+        next.activities ??= previousActivities.filter(({ networkId }) =>
+          next.structure.networks.some(({ id }) => id === networkId),
+        );
+        if (
+          !admin(user) &&
+          !isDeepStrictEqual(next.activities, previousActivities)
+        )
+          throw security.error("Nur Admin darf Tätigkeiten verwalten.", 403);
+        if (!Array.isArray(next.activities) || next.activities.length > 10000)
+          throw security.error("Ungültige Tätigkeiten.");
+        const activityKeys = new Set();
+        const siteNetworks = new Map(
+          next.structure.sites.map((site) => [site.id, site.heatNetworkId]),
+        );
+        const previousSiteNetworks = new Map(
+          before.structure.sites.map((site) => [site.id, site.heatNetworkId]),
+        );
+        for (const activity of next.activities) {
+          if (
+            !activity ||
+            typeof activity.name !== "string" ||
+            !activity.name.trim() ||
+            activity.name !== activity.name.trim() ||
+            activity.name.length > 120 ||
+            !next.structure.networks.some(({ id }) => id === activity.networkId)
+          )
+            throw security.error("Ungültige Tätigkeit oder Wärmeverbund.");
+          const key = JSON.stringify([activity.networkId, activity.name]);
+          if (activityKeys.has(key))
+            throw security.error("Tätigkeit bereits vorhanden.");
+          activityKeys.add(key);
+        }
         if (
           !admin(user) &&
           JSON.stringify(before.structure) !== JSON.stringify(next.structure)
@@ -1147,6 +1209,7 @@ module.exports = async function api(req, res) {
               "users",
               "entries",
               "documents",
+              "activities",
               "folders",
               "plants",
               "structure",
@@ -1163,24 +1226,6 @@ module.exports = async function api(req, res) {
         next.entries = next.entries.map(
           (entry) => generated.get(entry.id) || entry,
         );
-        if (!admin(user)) {
-          for (const old of before.entries.filter(
-            (e) => !e.controlRoundPending && security.archived(e),
-          )) {
-            const index = next.entries.findIndex(
-              (entry) => entry.id === old.id,
-            );
-            if (index < 0) continue;
-            if (
-              !matchesClientEntry(next.entries[index], old, before.users, false)
-            )
-              throw security.error(
-                "Archivierte Einträge dürfen nur Admins bearbeiten.",
-                403,
-              );
-            next.entries[index] = structuredClone(old);
-          }
-        }
         if (!admin(user)) {
           if (
             before.entries.some(
@@ -1222,35 +1267,20 @@ module.exports = async function api(req, res) {
                 { status: 403 },
               );
           }
-          for (const old of before.documents) {
-            const candidate = next.documents.find((d) => d.id === old.id);
-            if (old.siteId === generalDocumentationId && !candidate)
-              throw security.error(
-                "Nur Admin darf allgemeine Dokumente löschen.",
-                403,
-              );
-            if (!candidate && !owner(user, old))
-              throw Object.assign(
-                Error("Nur eigene Dateien dürfen gelöscht werden."),
-                { status: 403 },
-              );
-            if (
-              candidate &&
-              (candidate.uploadedById !== old.uploadedById ||
-                candidate.uploadedBy !== old.uploadedBy ||
-                candidate.uploadedByName !== old.uploadedByName)
-            )
-              throw Object.assign(
-                Error("Dateibesitzer darf nicht geändert werden."),
-                { status: 403 },
-              );
-          }
+          if (!isDeepStrictEqual(next.documents, before.documents))
+            throw security.error("Nur Admin darf Dokumente verwalten.", 403);
         }
         next.users = next.users.map((u) => {
           const previous = previousAccounts.get(u.id);
           return {
             ...previous,
             ...cleanUser(u),
+            ...(previous.role === "WVM" &&
+            previous.leadership === undefined &&
+            previous.role !== u.role &&
+            operationalRoles.includes(u.role)
+              ? { leadership: true }
+              : {}),
             mustChangePassword: previous.mustChangePassword,
             hostingPasswordChangeRequired:
               previous.hostingPasswordChangeRequired,
@@ -1301,15 +1331,6 @@ module.exports = async function api(req, res) {
             !(input.migration && admin(user) && !security.production)
           )
             throw security.error("Datei zuerst hochladen.");
-          if (
-            previous &&
-            !owner(user, previous) &&
-            JSON.stringify(doc) !== JSON.stringify(previous)
-          )
-            throw security.error(
-              "Nur Besitzer oder Admin darf die Datei ändern.",
-              403,
-            );
           if (uploaded) {
             doc.mimeType = uploaded.mime;
             doc.fileSize = uploaded.size;
@@ -1330,10 +1351,48 @@ module.exports = async function api(req, res) {
             doc.uploadedAt = new Date().toISOString();
           }
         }
-        for (const entry of next.entries) {
+        for (const [index, entry] of next.entries.entries()) {
           const old = before.entries.find((e) => e.id === entry.id);
           if (old?.controlRoundPending) continue;
-          if (old && !admin(user) && security.archived(old)) continue;
+          const mayEdit = !old || canCorrectEntryTime(user, old);
+          if (
+            old &&
+            matchesClientEntry(entry, old, before.users, admin(user))
+          ) {
+            next.entries[index] = old;
+            continue;
+          }
+          if (!mayEdit) {
+            const candidate = { ...entry };
+            const original = entryForClient(old, before.users, false);
+            for (const key of [
+              "status",
+              "completedAt",
+              "updatedAt",
+              "updatedBy",
+              "updatedById",
+              "updatedByName",
+              "updatedCompany",
+              "history",
+            ]) {
+              delete candidate[key];
+              delete original[key];
+            }
+            if (
+              !canCompleteEntry(user, old) ||
+              entry.status !== "Erledigt" ||
+              !isDeepStrictEqual(
+                candidate,
+                JSON.parse(JSON.stringify(original)),
+              )
+            )
+              throw security.error(
+                "Nur der Ersteller oder ein Admin darf den Eintrag bearbeiten.",
+                403,
+              );
+            for (const key of Object.keys(entry)) delete entry[key];
+            Object.assign(entry, old, { status: "Erledigt" });
+          }
           const followUp = entry.followUp;
           delete entry.followUp;
           if (old?.followUps) entry.followUps = old.followUps;
@@ -1378,10 +1437,13 @@ module.exports = async function api(req, res) {
               },
             ];
           }
+          const activityNetwork = siteNetworks.get(entry.siteId);
           if (
-            entry.activity !== old?.activity &&
-            entry.activity !== "" &&
-            !roundActivities.includes(entry.activity)
+            entry.activity &&
+            (entry.activity !== old?.activity ||
+              (entry.siteId !== old?.siteId &&
+                activityNetwork !== previousSiteNetworks.get(old?.siteId))) &&
+            !activityKeys.has(JSON.stringify([activityNetwork, entry.activity]))
           )
             throw security.error("Ungültige Tätigkeit.");
           if (
@@ -1465,14 +1527,6 @@ module.exports = async function api(req, res) {
               "createdById",
               "createdByName",
               "createdCompany",
-              ...(!admin(user)
-                ? [
-                    "siteId",
-                    "plantId",
-                    "title",
-                    ...(followUp ? [] : ["nextSteps"]),
-                  ]
-                : []),
             ]) {
               if (JSON.stringify(entry[field]) !== JSON.stringify(old[field]))
                 throw Object.assign(
@@ -1483,7 +1537,6 @@ module.exports = async function api(req, res) {
                 );
             }
             if (
-              admin(user) &&
               (old.siteId !== entry.siteId || old.plantId !== entry.plantId) &&
               !next.plants.some(
                 (p) =>
@@ -1513,29 +1566,6 @@ module.exports = async function api(req, res) {
             else if (!completion)
               entry.completedAt = old.completedAt || old.updatedAt;
             if (completion && !entry.dueDate) entry.dueDate = old.dueDate || "";
-            if (
-              !admin(user) &&
-              !String(entry.description || "").startsWith(
-                String(old.description || ""),
-              )
-            )
-              throw Object.assign(
-                Error("Die bisherige Beschreibung muss erhalten bleiben."),
-                { status: 403 },
-              );
-            if (
-              !admin(user) &&
-              (old.attachments || []).some(
-                (a) =>
-                  !(entry.attachments || []).some(
-                    (b) => JSON.stringify(a) === JSON.stringify(b),
-                  ),
-              )
-            )
-              throw Object.assign(
-                Error("Bestehende Anhänge bleiben erhalten."),
-                { status: 403 },
-              );
             if (completion) entry.completedAt = new Date().toISOString();
             delete prev.participants;
             delete candidate.participants;
@@ -1719,14 +1749,15 @@ module.exports = async function api(req, res) {
       }
       if (req.method === "PUT") {
         if (
-          doc &&
-          (!owner(user, doc) ||
-            (doc.siteId === generalDocumentationId && !admin(user)))
+          !admin(user) &&
+          (doc ||
+            attachment ||
+            new URL(req.url, "http://localhost").searchParams.get("logbook") !==
+              "1")
         )
-          throw Object.assign(
-            Error("Nur Besitzer oder Admin darf die Datei übertragen."),
-            { status: 403 },
-          );
+          throw Object.assign(Error("Nur Admin darf Dokumente hochladen."), {
+            status: 403,
+          });
         const logbookUpload =
           !doc &&
           new URL(req.url, "http://localhost").searchParams.get("logbook") ===
@@ -1749,15 +1780,12 @@ module.exports = async function api(req, res) {
           const referencedEntry = latest.data.entries.some((e) =>
             e.attachments?.some((a) => a.id === id),
           );
+          if (referencedDoc && !admin(current))
+            throw security.error("Nur Admin darf Dokumente löschen.", 403);
           if (referencedDoc || referencedEntry)
             throw security.error(
               "Datei zuerst aus der Ablage oder dem Logbuch entfernen.",
               409,
-            );
-          if (doc && !owner(user, doc))
-            throw Object.assign(
-              Error("Nur eigene Dateien dürfen gelöscht werden."),
-              { status: 403 },
             );
           if (doc || attachment)
             throw Object.assign(

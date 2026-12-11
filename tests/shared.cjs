@@ -198,15 +198,16 @@ async function call(port, url, method = "GET", payload, token) {
       403,
     );
   }
-  await add(member.token, "member-file");
-  const own = (await call(4176, "/api/state", "GET", undefined, member.token))
-    .value;
-  own.data.documents.find((d) => d.id === "member-file").name =
-    "Eigene Datei.pdf";
-  assert.equal(
-    (await call(4176, "/api/state", "PUT", own, member.token)).status,
-    200,
+  const deniedUpload = await fetch(
+    "http://127.0.0.1:4176/api/files/member-file",
+    {
+      method: "PUT",
+      headers: { Authorization: "Bearer " + member.token },
+      body: "PDF-Test",
+    },
   );
+  assert.equal(deniedUpload.status, 403);
+  await add(admin, "member-file");
   let epc = (
     await call(4176, "/api/login", "POST", {
       name: "Marcel Maibach",
@@ -227,7 +228,8 @@ async function call(port, url, method = "GET", payload, token) {
     )
   ).value;
   assert.equal((await remove(epc.token, "member-file")).status, 403);
-  assert.equal((await remove(member.token, "member-file")).status, 200);
+  assert.equal((await remove(member.token, "member-file")).status, 403);
+  assert.equal((await remove(admin, "member-file")).status, 200);
   assert.equal(
     (
       await fetch("http://127.0.0.1:4176/api/files/member-file", {
@@ -268,7 +270,8 @@ async function call(port, url, method = "GET", payload, token) {
     siteId: "eiger",
     plantId: "eiger-0",
     priority: "Mittel",
-    status: "Erledigt",
+    status: "Pendenz",
+    assigneeIds: ["pj"],
     createdAt: "2026-01-01T12:00:00Z",
     occurredAt: "2026-01-01T12:00:00Z",
     attachments: [{ id: "log-attachment" }],
@@ -318,7 +321,7 @@ async function call(port, url, method = "GET", payload, token) {
   ];
   assert.equal(
     (await call(4177, "/api/state", "PUT", forged, member.token)).status,
-    200,
+    403,
   );
   assert.deepEqual(
     (
@@ -335,7 +338,7 @@ async function call(port, url, method = "GET", payload, token) {
     "\nNeue Feststellung von Patrick";
   assert.equal(
     (await call(4177, "/api/state", "PUT", supplement, member.token)).status,
-    200,
+    403,
   );
   const second = (await call(4177, "/api/state", "GET", undefined, epc.token))
     .value;
@@ -343,16 +346,15 @@ async function call(port, url, method = "GET", payload, token) {
     "\nNeue Feststellung von Marcel";
   assert.equal(
     (await call(4177, "/api/state", "PUT", second, epc.token)).status,
-    200,
+    403,
   );
   const everyone = (
     await call(4177, "/api/state", "GET", undefined, member.token)
   ).value;
   const transparent = everyone.data.entries.find((e) => e.id === "delete-test");
-  assert.deepEqual(
-    transparent.participants.map((p) => p.name).sort(),
-    ["WVM-admin", "Patrick Jenk", "Marcel Maibach"].sort(),
-  );
+  assert.deepEqual(transparent.participants.map((p) => p.name).sort(), [
+    "WVM-admin",
+  ]);
   assert.ok(!transparent.history);
   transparent.title = "Umbenannt";
   assert.equal(
@@ -373,8 +375,23 @@ async function call(port, url, method = "GET", payload, token) {
   const statusEntry = statusUpdate.data.entries.find(
     (e) => e.id === "delete-test",
   );
-  statusEntry.status = "Pendenz";
-  statusEntry.priority = "Hoch";
+  statusEntry.status = "Erledigt";
+  const combinedEdit = structuredClone(statusUpdate);
+  combinedEdit.data.entries.find((e) => e.id === "delete-test").title =
+    "Unberechtigte Änderung";
+  assert.equal(
+    (await call(4177, "/api/state", "PUT", combinedEdit, member.token)).status,
+    403,
+  );
+  const unassigned = (
+    await call(4177, "/api/state", "GET", undefined, epc.token)
+  ).value;
+  unassigned.data.entries.find((e) => e.id === "delete-test").status =
+    "Erledigt";
+  assert.equal(
+    (await call(4177, "/api/state", "PUT", unassigned, epc.token)).status,
+    403,
+  );
   assert.equal(
     (await call(4177, "/api/state", "PUT", statusUpdate, member.token)).status,
     200,
@@ -382,9 +399,9 @@ async function call(port, url, method = "GET", payload, token) {
   const statusResult = (
     await call(4176, "/api/state", "GET", undefined, member.token)
   ).value.data.entries.find((e) => e.id === "delete-test");
-  assert.equal(statusResult.priority, "Hoch");
-  assert.equal(statusResult.status, "Pendenz");
-  assert.equal(statusResult.completedAt, null);
+  assert.equal(statusResult.priority, "Mittel");
+  assert.equal(statusResult.status, "Erledigt");
+  assert.ok(statusResult.completedAt);
   const nonAdminDelete = (
     await call(4177, "/api/state", "GET", undefined, member.token)
   ).value;

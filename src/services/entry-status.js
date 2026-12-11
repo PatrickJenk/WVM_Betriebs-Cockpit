@@ -16,16 +16,13 @@ import { isAdministrator } from "../auth/roles.js";
 export const logbookAttachmentCount = 10;
 export const logbookAttachmentBytes = 2_000_000_000;
 
-export const roundActivities = [
-  "Kontrollrundgang",
-  "Kontrollrundgang mit Ascheleerung",
-  "Kontrollrundgang ohne Ascheleerung",
-  "Störung",
-];
-
 export const canCorrectEntryTime = (user, entry) =>
   isAdministrator(user) || (!!user?.id && entry.createdById === user.id);
 export const canDeleteEntry = canCorrectEntryTime;
+export const canCompleteEntry = (user, entry) =>
+  !!user?.id &&
+  entry.status !== "Erledigt" &&
+  (canCorrectEntryTime(user, entry) || entry.assigneeIds?.[0] === user.id);
 
 export function archived(entry, now = new Date()) {
   if (entry.status !== "Erledigt") return false;

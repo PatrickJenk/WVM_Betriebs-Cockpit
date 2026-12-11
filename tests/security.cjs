@@ -216,7 +216,7 @@ let scanner;
     409,
   );
   assert.ok(fs.existsSync(path.join(root, "files", "archive-pdf")));
-  snapshot.data.entries.find((e) => e.id === "seed-1").description +=
+  snapshot.data.entries.find((e) => e.id === "seed-0").description +=
     "\nErgänzt";
   assert.equal((await call("/api/state", "PUT", snapshot, member)).status, 200);
   assert.ok(
@@ -227,7 +227,7 @@ let scanner;
   assert.equal(
     (
       await call(
-        "/api/files/active-html",
+        "/api/files/active-html?logbook=1",
         "PUT",
         Buffer.from("<html><script>alert(1)</script></html>"),
         member,
@@ -236,7 +236,7 @@ let scanner;
     415,
   );
   assert.equal(
-    (await call("/api/files/too-big", "PUT", Buffer.alloc(12000, 65), member))
+    (await call("/api/files/too-big", "PUT", Buffer.alloc(12000, 65), admin))
       .status,
     413,
   );
@@ -264,7 +264,7 @@ let scanner;
     mediaAttachments.push({ id, name: id + "." + extension });
   }
   snapshot = (await call("/api/state", "GET", undefined, member)).value;
-  snapshot.data.entries.find((e) => e.id === "seed-1").attachments =
+  snapshot.data.entries.find((e) => e.id === "seed-0").attachments =
     mediaAttachments;
   const tooMany = await call("/api/state", "PUT", snapshot, member);
   assert.equal(tooMany.status, 413);
@@ -281,7 +281,7 @@ let scanner;
   const atLimit = await call("/api/state", "PUT", snapshot, member);
   assert.equal(atLimit.status, 200, atLimit.value.error);
   const storedMedia = atLimit.value.data.entries.find(
-    (e) => e.id === "seed-1",
+    (e) => e.id === "seed-0",
   ).attachments;
   assert.deepEqual(
     storedMedia

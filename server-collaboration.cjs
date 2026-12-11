@@ -1,6 +1,6 @@
 const store = require("./server-security.cjs");
 const crypto = require("node:crypto");
-const { canLead, canManageMain } = require("./src/auth/roles.js");
+const { canManageContacts, canManageMain } = require("./src/auth/roles.js");
 const {
   logbookMessage,
   mailTemplateDefaults,
@@ -675,8 +675,7 @@ async function api(req, res, { body, json }) {
     if (
       req.method !== "GET" &&
       url.startsWith("/api/contacts") &&
-      !canLead(u) &&
-      !(url === "/api/contacts/order" && admin(u))
+      !canManageContacts(u)
     )
       throw store.error(
         "Nur Personen mit der Rolle Leitung dürfen Betriebspersonal verwalten.",
@@ -828,6 +827,20 @@ async function api(req, res, { body, json }) {
     } else throw store.error("Unbekannte Mailfunktion.", 404);
     return true;
   }
+  const contactOrganizations = () => {
+    const organizations = new Map(
+      db
+        .prepare("SELECT id,name FROM contact_organizations ORDER BY rowid")
+        .all()
+        .map(({ id, name }) => [id, name]),
+    );
+    for (const network of store.read()?.data.structure?.networks || []) {
+      // Marzili is already represented by the WVM organization.
+      if (network.id !== "marzili" && !["WVM", "EWB"].includes(network.id))
+        organizations.set(network.id, network.name);
+    }
+    return organizations;
+  };
   if (url === "/api/contacts/order" && req.method === "PUT") {
     const p = await input(128 * 1024);
     store.locked(() => {
@@ -864,6 +877,10 @@ async function api(req, res, { body, json }) {
     (url === "/api/contacts" || url === "/api/contacts/")
   ) {
     json(res, 200, {
+      organizations: [...contactOrganizations()].map(([id, name]) => ({
+        id,
+        name,
+      })),
       contacts: db
         .prepare("SELECT json,version FROM contacts")
         .all()
@@ -944,6 +961,14 @@ async function api(req, res, { body, json }) {
     store.locked(() => {
       u = authorize();
       const old = db.prepare("SELECT * FROM contacts WHERE id=?").get(id);
+      const previous = old && JSON.parse(old.json);
+      if (
+        (previous && !canManageContacts(u, previous.organization)) ||
+        (req.method === "DELETE"
+          ? !admin(u)
+          : !canManageContacts(u, p.organization))
+      )
+        throw store.error("Keine Berechtigung für diesen Kontakt.", 403);
       if ((old?.version || 0) !== p.version)
         throw store.error(
           "Kontakt wurde zwischenzeitlich geändert. Bitte neu laden.",
@@ -952,8 +977,8 @@ async function api(req, res, { body, json }) {
       if (req.method === "DELETE")
         db.prepare("DELETE FROM contacts WHERE id=?").run(id);
       else {
-        if (!["WVM", "EWB"].includes(p.organization))
-          throw store.error("Bitte Organisation wählen.");
+        const organizationName = contactOrganizations().get(p.organization);
+        if (!organizationName) throw store.error("Bitte Organisation wählen.");
         const value = { id, organization: p.organization };
         for (const k of [
           "name",
@@ -997,9 +1022,11 @@ async function api(req, res, { body, json }) {
         )
           throw store.error("Bild nicht gefunden.");
         value.imageId = p.imageId || "";
-        const previous = old && JSON.parse(old.json);
         if (previous?.organization === value.organization)
           value.order = previous.order;
+        db.prepare(
+          "INSERT OR IGNORE INTO contact_organizations VALUES(?,?)",
+        ).run(value.organization, organizationName);
         db.prepare("INSERT OR REPLACE INTO contacts VALUES(?,?,?)").run(
           id,
           JSON.stringify(value),

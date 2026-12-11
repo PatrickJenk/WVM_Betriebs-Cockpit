@@ -33,6 +33,9 @@ export function createLogbookCalendar({
   network,
   isVisible,
   today,
+  author,
+  recipient,
+  responsibility,
 }) {
   let anchor;
   let view;
@@ -50,11 +53,13 @@ export function createLogbookCalendar({
     preference();
     const byDay = new Map();
     for (const entry of data.entries) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.dueDate || "") || !isVisible(entry))
-        continue;
-      const entries = byDay.get(entry.dueDate) || [];
+      const day = entry.controlRoundPending
+        ? entry.controlCalendarDate
+        : entry.dueDate;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day || "") || !isVisible(entry)) continue;
+      const entries = byDay.get(day) || [];
       entries.push(entry);
-      byDay.set(entry.dueDate, entries);
+      byDay.set(day, entries);
     }
     const weekStart = firstWeekDay(anchor);
     const month = monthStart(anchor);
@@ -66,7 +71,7 @@ export function createLogbookCalendar({
         .map((entry) => {
           const verbund = network(site(entry.siteId)?.heatNetworkId);
           const color = networkColors.get(verbund?.id) || "other";
-          return `<button type="button" class="calendar-entry calendar-${color}" data-calendar-entry="${esc(entry.id)}"><strong>${esc(entry.title || entry.activity || "Logbucheintrag")}</strong>${entry.activity && entry.activity !== entry.title ? `<small>${esc(entry.activity)}</small>` : ""}<span class="calendar-entry-network">${esc(verbund?.name || "")}</span></button>`;
+          return `<button type="button" class="calendar-entry calendar-${color}" data-calendar-entry="${esc(entry.id)}"><strong>${esc(entry.title || "Logbucheintrag")}</strong><small>Ersteller: ${esc(author(entry))}</small><small>Zu erledigen durch: ${esc(responsibility(entry) ? recipient(responsibility(entry)).name : "—")}</small></button>`;
         })
         .join("");
       return `<div class="calendar-day${inside ? "" : " calendar-outside"}" ${inside ? "" : 'aria-hidden="true"'}><time datetime="${key}" ${key === now ? 'aria-current="date"' : ""}><span class="calendar-day-name">${weekDays[(date.getUTCDay() + 6) % 7]} </span>${date.getUTCDate()}</time>${buttons}</div>`;

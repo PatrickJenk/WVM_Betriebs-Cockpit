@@ -294,17 +294,20 @@ async function run() {
   assert.equal((await call("state", "PUT", altered, epc)).status, 403);
 
   for (const company of ["WVM", "EPC"]) {
-    for (let roles = 1; roles <= 7; roles++) {
-      const initials = company[0] + "R" + roles;
+    for (const [index, role] of [
+      "Admin",
+      "Leiter EWB",
+      "Leiter WVM",
+      "User",
+    ].entries()) {
+      const initials = company[0] + "R" + index;
       const account = await create(
         {
           name: "Logbuch " + initials,
           initials,
           email: initials.toLowerCase() + "@example.invalid",
           company,
-          userRole: Boolean(roles & 1),
-          leadership: Boolean(roles & 2),
-          admin: Boolean(roles & 4),
+          role,
         },
         administrator,
       );
@@ -326,6 +329,11 @@ async function run() {
       assert.equal(activated.status, 200, initials);
       const token = activated.value.token;
       const current = (await state(token)).value;
+      assert.equal(
+        current.data.users.find(({ id }) => id === account.value.accountId)
+          .role,
+        role,
+      );
       const entryId = "logbook-role-" + initials;
       current.data.entries.push({
         id: entryId,
@@ -427,7 +435,7 @@ async function run() {
   const rotated = await login("BA", rotatedPassword);
   assert.equal(rotated.value.accountId, recovery.id);
   console.log(
-    "Passed: account lifecycle, backup admin protection, and logbook creation and editing for all 14 WVM/EPC role combinations.",
+    "Passed: account lifecycle, backup admin protection, and logbook creation and editing for all four operational roles in both companies.",
   );
 }
 
